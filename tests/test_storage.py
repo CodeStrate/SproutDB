@@ -1,7 +1,10 @@
 import pytest
+from uuid import uuid4
 
 from src.graph.storage import GraphStorage
 from src.graph.schemas import Node, Edge
+from src.exceptions import NodeNotFoundError, EdgeNotFoundError
+from tests.helpers import assert_storage_consistent
 
 
 @pytest.fixture
@@ -149,3 +152,168 @@ class TestEdgeIdentity:
         e1 = Edge(src_id=alice1.id, dst_id=bob.id, relation_type="follows")
         e2 = Edge(src_id=alice2.id, dst_id=bob.id, relation_type="follows")
         assert e1.id != e2.id
+
+
+@pytest.fixture
+def pair(storage, alice, bob):
+    """Alice and Bob with one Alice -follows-> Bob edge."""
+    storage._add_node(alice)
+    storage._add_node(bob)
+    storage._add_edge(Edge(src_id=alice.id, dst_id=bob.id, relation_type="follows", props={"since": 2020}))
+    return storage, alice, bob
+
+
+def succ_snapshot(storage):
+    return {s: {d: dict(r) for d, r in by_dst.items()} for s, by_dst in storage._succ.items()}
+
+
+class TestPredecessors:
+    def test_pred_holds_the_same_edge_object_as_succ(self, pair):
+        storage, alice, bob = pair
+        assert storage._pred[bob.id][alice.id]["follows"] is storage._succ[alice.id][bob.id]["follows"]
+        assert_storage_consistent(storage)
+
+    def test_duplicate_add_merge_is_visible_through_pred(self, pair):
+        storage, alice, bob = pair
+        storage._add_edge(Edge(src_id=alice.id, dst_id=bob.id, relation_type="follows", props={"weight": 5}))
+        assert storage._predecessors(bob.id)[alice.id]["follows"].props == {"since": 2020, "weight": 5}
+        assert_storage_consistent(storage)
+
+    def test_predecessors_unknown_node_is_empty_and_creates_nothing(self, storage):
+        ghost = uuid4()
+        assert storage._predecessors(ghost) == {}
+        assert ghost not in storage._pred
+
+
+class TestUpdateNodeProps:
+    def test_merges_and_new_wins(self, storage, alice):
+        storage._add_node(alice)
+        storage._update_node_props(alice.id, {"age": 31, "city": "Pune"})
+        assert storage._nodes[alice.id].props == {"age": 31, "city": "Pune"}
+
+    def test_unknown_node_raises(self, storage):
+        with pytest.raises(NodeNotFoundError):
+            storage._update_node_props(uuid4(), {"x": 1})
+
+
+class TestUpdateEdgeProps:
+    def test_merges_and_is_visible_from_both_sides(self, pair):
+        storage, alice, bob = pair
+        edge_id = storage._succ[alice.id][bob.id]["follows"].id
+        storage._update_edge_props((alice.id, "follows", bob.id), {"since": 2021, "weight": 5})
+
+        edge = storage._succ[alice.id][bob.id]["follows"]
+        assert edge.props == {"since": 2021, "weight": 5}
+        assert storage._pred[bob.id][alice.id]["follows"] is edge
+        assert edge.id == edge_id  # id comes from (src, rel, dst), not props
+        assert_storage_consistent(storage)
+
+    @pytest.mark.parametrize("which", ["src", "dst", "rel"])
+    def test_miss_raises_without_phantom_entries(self, pair, which):
+        storage, alice, bob = pair
+        key = {
+            "src": (uuid4(), "follows", bob.id),
+            "dst": (alice.id, "follows", uuid4()),
+            "rel": (alice.id, "nope", bob.id),
+        }[which]
+        before = succ_snapshot(storage)
+        with pytest.raises(EdgeNotFoundError):
+            storage._update_edge_props(key, {"x": 1})
+        assert succ_snapshot(storage) == before
+
+
+class TestRemoveEdge:
+    def test_removes_from_both_sides_and_prunes(self, pair):
+        storage, alice, bob = pair
+        storage._remove_edge((alice.id, "follows", bob.id))
+
+        assert storage._neighbors(alice.id) == {}
+        assert storage._predecessors(bob.id) == {}
+        assert alice.id in storage._succ and bob.id in storage._pred  # level 1 stays
+        assert_storage_consistent(storage)
+
+    def test_sibling_relation_on_same_pair_survives(self, pair):
+        storage, alice, bob = pair
+        storage._add_edge(Edge(src_id=alice.id, dst_id=bob.id, relation_type="blocked_by"))
+        storage._remove_edge((alice.id, "follows", bob.id))
+
+        assert set(storage._neighbors(alice.id)[bob.id]) == {"blocked_by"}
+        assert set(storage._predecessors(bob.id)[alice.id]) == {"blocked_by"}
+        assert_storage_consistent(storage)
+
+    def test_removed_dst_is_no_longer_a_neighbor(self, pair):
+        """Regression: without level-2 pruning, _neighbors still listed bob
+        with an empty dict, so BFS would walk a deleted edge."""
+        storage, alice, bob = pair
+        storage._remove_edge((alice.id, "follows", bob.id))
+        assert bob.id not in storage._neighbors(alice.id)
+
+    @pytest.mark.parametrize("which", ["src", "dst", "rel"])
+    def test_miss_raises_without_phantom_entries(self, pair, which):
+        storage, alice, bob = pair
+        key = {
+            "src": (uuid4(), "follows", bob.id),
+            "dst": (alice.id, "follows", uuid4()),
+            "rel": (alice.id, "nope", bob.id),
+        }[which]
+        before = succ_snapshot(storage)
+        with pytest.raises(EdgeNotFoundError):
+            storage._remove_edge(key)
+        assert succ_snapshot(storage) == before
+        assert_storage_consistent(storage)
+
+    def test_edge_not_found_is_also_a_key_error(self, storage):
+        with pytest.raises(KeyError):
+            storage._remove_edge((uuid4(), "follows", uuid4()))
+
+
+class TestRemoveNode:
+    def test_cascades_outgoing_incoming_and_self_loop(self, storage, alice, bob):
+        carol = Node(name="Carol", label="Robot")
+        for n in (alice, bob, carol):
+            storage._add_node(n)
+        storage._add_edge(Edge(src_id=alice.id, dst_id=bob.id, relation_type="follows"))
+        storage._add_edge(Edge(src_id=carol.id, dst_id=alice.id, relation_type="follows"))
+        storage._add_edge(Edge(src_id=alice.id, dst_id=alice.id, relation_type="self"))
+        storage._add_edge(Edge(src_id=bob.id, dst_id=carol.id, relation_type="follows"))
+
+        removed = storage._remove_node(alice.id)
+
+        assert removed == {
+            (alice.id, "follows", bob.id),
+            (carol.id, "follows", alice.id),
+            (alice.id, "self", alice.id),
+        }
+        assert alice.id not in storage._nodes
+        assert alice.id not in storage._predecessors(bob.id)
+        assert alice.id not in storage._neighbors(carol.id)
+        assert set(storage._neighbors(bob.id)) == {carol.id}  # unrelated edge untouched
+        assert_storage_consistent(storage)
+
+    def test_duplicate_named_sibling_survives_in_name_index(self, storage):
+        """Regression: deleting the whole name key orphaned every other node
+        with the same name from find_node/find_nodes."""
+        alice1 = Node(name="Alice", label="Person")
+        alice2 = Node(name="Alice", label="Person")
+        storage._add_node(alice1)
+        storage._add_node(alice2)
+
+        storage._remove_node(alice1.id)
+
+        assert alice2.id in storage._nodes
+        assert [i for ids in storage._name_idx.values() for i in ids] == [alice2.id]
+        assert_storage_consistent(storage)
+
+    def test_last_node_with_a_name_prunes_the_name_key(self, storage, alice):
+        storage._add_node(alice)
+        storage._remove_node(alice.id)
+        assert not any(storage._name_idx.values()) and len(storage._name_idx) == 0
+        assert_storage_consistent(storage)
+
+    def test_isolated_node_returns_no_keys(self, storage, alice):
+        storage._add_node(alice)
+        assert storage._remove_node(alice.id) == set()
+
+    def test_unknown_node_raises(self, storage):
+        with pytest.raises(NodeNotFoundError):
+            storage._remove_node(uuid4())
