@@ -2,6 +2,7 @@ from collections import defaultdict
 from uuid import UUID
 from .schemas import Node, Edge, EdgeKey
 from .storage import GraphStorage
+from src.exceptions import IndexOutOfSyncError
 
 
 class GraphIndex:
@@ -11,15 +12,44 @@ class GraphIndex:
         self.node_to_label_index: dict[UUID, str] = {} # node_id : label
         self.store = store
 
-    def add_node(self, node: Node):
+
+    def _unindex_edge(self, key: EdgeKey) -> None:
+        src_id, relation_type, dst_id = key
+        dst_list = self.relation_index.get(relation_type, {}).get(src_id)
+        if dst_list is None or dst_id not in dst_list:
+            raise IndexOutOfSyncError(key)
+
+        dst_list.remove(dst_id)
+        if len(dst_list) == 0:
+            del self.relation_index[relation_type][src_id]
+            if len(self.relation_index[relation_type]) == 0:
+                del self.relation_index[relation_type]
+
+    def add_node(self, node: Node) -> None:
         self.store._add_node(node)
         self.node_to_label_index[node.id] = node.label
         self.label_to_node_index[node.label].append(node.id)
+
+    def remove_node(self, node_id: UUID) -> None:
+        removed_keys = self.store._remove_node(node_id)
+        for key in removed_keys:
+            self._unindex_edge(key)
+        label = self.node_to_label_index.pop(node_id)
+        ids = self.label_to_node_index[label]
+        ids.remove(node_id)
+        if not ids:
+            del self.label_to_node_index[label]
+
+
 
     def add_edge(self, edge: Edge):
         self.store._add_edge(edge)
         if edge.dst_id not in self.relation_index[edge.relation_type][edge.src_id]:
             self.relation_index[edge.relation_type][edge.src_id].append(edge.dst_id)
+
+    def remove_edge(self, key: EdgeKey) -> None:
+        self.store._remove_edge(key)
+        self._unindex_edge(key)
 
     def get_node_label(self, node_id: UUID) -> str:
         label = self.node_to_label_index.get(node_id)

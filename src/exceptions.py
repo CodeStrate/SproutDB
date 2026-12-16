@@ -1,5 +1,5 @@
 from uuid import UUID
-from src.graph.schemas import Node
+from src.graph.schemas import Node, EdgeKey
 
 class SproutDBError(Exception):
     # KeyError.__str__ repr-quotes its message; keep plain text for every subclass.
@@ -41,3 +41,8 @@ class NegativeWeightError(SproutDBError, ValueError):
         self.dst_id = dst_id
         self.weight = weight
         super().__init__(f"Negative edge weight ({weight}) between {src_id} and {dst_id} is not supported by Dijkstra's algorithm.")
+
+class IndexOutOfSyncError(SproutDBError, RuntimeError):
+    def __init__(self, key: EdgeKey):
+        self.key = key
+        super().__init__(f"Relation Index out of sync with storage for {key}.")
