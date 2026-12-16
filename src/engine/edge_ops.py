@@ -1,5 +1,5 @@
 from src.graph import GraphStorage, GraphIndex, Edge
-from .exceptions import NodeNotFoundError, EdgeNotFoundError
+from ..exceptions import NodeNotFoundError, EdgeNotFoundError
 from uuid import UUID
 
 

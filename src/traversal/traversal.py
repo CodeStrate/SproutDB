@@ -1,6 +1,7 @@
 from collections import deque
 import heapq
 from src.graph import GraphIndex
+from src.exceptions import NegativeWeightError
 
 
 class GraphTraversal:
@@ -92,10 +93,7 @@ class GraphTraversal:
             for neighbor, edge in edge_candidates:
                 weight = edge.props.get(weight_key, 1)
                 if weight < 0:
-                    raise ValueError(
-                        f"Negative edge weight ({weight}) between {current_node} and {neighbor} "
-                        "is not supported by Dijkstra's algorithm."
-                    )
+                    raise NegativeWeightError(src_id=current_node, dst_id=neighbor, weight=weight)
 
                 new_dist = current_dist + weight
                 if new_dist < dist.get(neighbor, float('inf')):

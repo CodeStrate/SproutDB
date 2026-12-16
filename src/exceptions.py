@@ -1,17 +1,19 @@
 from uuid import UUID
-from src.graph import Node
+from src.graph.schemas import Node
 
 class SproutDBError(Exception):
-    pass
+    # KeyError.__str__ repr-quotes its message; keep plain text for every subclass.
+    def __str__(self) -> str:
+        return str(self.args[0]) if self.args else ""
 
-class NodeNotFoundError(SproutDBError):
+class NodeNotFoundError(SproutDBError, KeyError):
     def __init__(self, node_id: UUID | None = None, name: str | None = None):
         self.node_id = node_id
         self.name = name
         identifier = f"id={node_id}" if node_id is not None else f"name={name!r}"
         super().__init__(f"No node found with {identifier}")
 
-class EdgeNotFoundError(SproutDBError):
+class EdgeNotFoundError(SproutDBError, KeyError):
     def __init__(self, src_id: UUID | None, relation_type: str | None, dst_id: UUID | None):
         self.src_id = src_id
         self.dst_id = dst_id
@@ -27,3 +29,15 @@ class AmbiguousNodeNameError(SproutDBError):
         remaining = len(matches) - 2
         suffix = f", and {remaining} more" if remaining > 0 else "" # no suffix if only 2 matches
         super().__init__(f"{len(matches)} nodes named {name!r}: {preview}{suffix}") # !r = includes '' using repr() so "'Alice'" instead of just "Alice"
+
+class DuplicateNodeError(SproutDBError, ValueError):
+    def __init__(self, node_id: UUID):
+        self.node_id = node_id
+        super().__init__(f"Node with id={node_id} already exists.")
+
+class NegativeWeightError(SproutDBError, ValueError):
+    def __init__(self, src_id: UUID, dst_id: UUID, weight: float):
+        self.src_id = src_id
+        self.dst_id = dst_id
+        self.weight = weight
+        super().__init__(f"Negative edge weight ({weight}) between {src_id} and {dst_id} is not supported by Dijkstra's algorithm.")
