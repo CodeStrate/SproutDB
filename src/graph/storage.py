@@ -1,7 +1,7 @@
 from collections import defaultdict
 from .schemas import Node, Edge, EdgeKey
 from uuid import UUID
-from src.exceptions import EdgeNotFoundError, DuplicateNodeError
+from src.exceptions import EdgeNotFoundError, DuplicateNodeError, NodeNotFoundError
 
 class GraphStorage:
     def __init__(self):
@@ -33,20 +33,19 @@ class GraphStorage:
             return
 
         edge_by_relation[edge.relation_type] = edge # edge by relation type gets assigned here so never should need a default
-        self._pred[edge.dst_id][edge.src_id][edge.relation_type] = edge # pred is storing backwards
+        self._pred[edge.dst_id][edge.src_id][edge.relation_type] = edge # pred is storing backwards; not a copy its a shared ref with _succ.
 
     def _neighbors(self, node_id: UUID) -> dict[UUID, dict[str, Edge]]:
         return self._succ.get(node_id, {})
     
     def _predecessors(self, node_id: UUID) -> dict[UUID, dict[str, Edge]]:
         return self._pred.get(node_id, {})
-
-    def _remove_edge(self, key: EdgeKey):
+    
+    def _remove_edge(self, key: EdgeKey) -> None:
         src_id, relation_type, dst_id = key
         # find the edge
-        by_dst = self._succ.get(src_id, {})
-        by_rel = by_dst.get(dst_id, {})
-        if relation_type not in by_rel:
+        edge = self._succ.get(src_id, {}).get(dst_id, {}).get(relation_type)
+        if edge is None:
             raise EdgeNotFoundError(src_id, relation_type, dst_id)
 
         # delete the edge
@@ -62,4 +61,48 @@ class GraphStorage:
         if not self._pred[dst_id][src_id]:
             del self._pred[dst_id][src_id]
 
-    
+    def _remove_node(self, node_id: UUID) -> set[EdgeKey]:
+        node = self._nodes.get(node_id)
+        if node is None:
+            raise NodeNotFoundError(node_id=node_id)
+        node_edge_keys = set()
+
+        for dst_id, by_rel in self._neighbors(node_id).items():
+            for rel in by_rel:
+                node_edge_keys.add((node_id, rel, dst_id))
+        for src_id, by_rel in self._predecessors(node_id).items():
+            for rel in by_rel:
+                node_edge_keys.add((src_id, rel, node_id))
+
+        for key in node_edge_keys:
+            self._remove_edge(key)
+
+        del self._succ[node_id]
+        del self._pred[node_id]
+        del self._nodes[node_id]
+
+        node_ids = self._name_idx[node.name] # same list
+        node_ids.remove(node_id)
+        if not node_ids:
+            del self._name_idx[node.name]
+
+        return node_edge_keys
+
+    def _update_node_props(self, node_id: UUID, props: dict) -> None:
+        node = self._nodes.get(node_id)
+        if node is None:
+            raise NodeNotFoundError(node_id=node_id)
+        
+        node.props.update(props)
+
+    def _update_edge_props(self, key: EdgeKey, props: dict) -> None:
+        # same shape as remove edge
+
+        src_id, relation_type, dst_id = key
+        # find the edge
+        edge = self._succ.get(src_id, {}).get(dst_id, {}).get(relation_type)
+        if edge is None:
+            raise EdgeNotFoundError(src_id, relation_type, dst_id)
+
+        edge.props.update(props)
+        
