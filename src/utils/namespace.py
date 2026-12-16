@@ -1,8 +1,10 @@
+import functools
 import os
 import warnings
 from uuid import UUID
 from src.utils.constants import NAMESPACE_FILE
 
+@functools.cache
 def get_ns_uuid():
     if not os.path.exists(NAMESPACE_FILE):
         raise RuntimeError("Namespace not initialized. Please initialize it first.")

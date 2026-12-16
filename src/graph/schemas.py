@@ -18,8 +18,8 @@ class Edge(BaseModel):
 
     @model_validator(mode="after")
     def _set_id(self):
-        pixidb_ns = get_ns_uuid()
         if self.id is None:
+            pixidb_ns = get_ns_uuid()
             self.id = uuid5(pixidb_ns, f"{self.src_id}:{self.relation_type}:{self.dst_id}")
         return self
 
