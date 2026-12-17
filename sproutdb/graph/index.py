@@ -62,6 +62,9 @@ class GraphIndex:
 
     def get_neighbors(self, node_id: UUID):
         return self.store._neighbors(node_id)
+    
+    def get_predecessors(self, node_id: UUID):
+        return self.store._predecessors(node_id)
 
     def get_edge(self, key: EdgeKey) -> Edge:
         src_id, relation_type, dst_id = key
