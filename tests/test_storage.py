@@ -1,9 +1,9 @@
 import pytest
 from uuid import uuid4
 
-from src.graph.storage import GraphStorage
-from src.graph.schemas import Node, Edge
-from src.exceptions import NodeNotFoundError, EdgeNotFoundError
+from sproutdb.graph.storage import GraphStorage
+from sproutdb.graph.schemas import Node, Edge
+from sproutdb.exceptions import NodeNotFoundError, EdgeNotFoundError
 from tests.helpers import assert_storage_consistent
 
 

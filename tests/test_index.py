@@ -1,10 +1,10 @@
 import pytest
 from uuid import uuid4
 
-from src.graph.storage import GraphStorage
-from src.graph.index import GraphIndex
-from src.graph.schemas import Node, Edge
-from src.exceptions import NodeNotFoundError, EdgeNotFoundError, IndexOutOfSyncError
+from sproutdb.graph.storage import GraphStorage
+from sproutdb.graph.index import GraphIndex
+from sproutdb.graph.schemas import Node, Edge
+from sproutdb.exceptions import NodeNotFoundError, EdgeNotFoundError, IndexOutOfSyncError
 from tests.helpers import assert_index_consistent
 
 

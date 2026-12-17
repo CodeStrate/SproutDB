@@ -1,9 +1,9 @@
 import pytest
 from uuid import uuid4
 
-from src import SproutDB
-from src.graph import GraphStorage, GraphIndex, Node, Edge
-from src.traversal import GraphTraversal
+from sproutdb import SproutDB
+from sproutdb.graph import GraphStorage, GraphIndex, Node, Edge
+from sproutdb.traversal import GraphTraversal
 
 
 @pytest.fixture

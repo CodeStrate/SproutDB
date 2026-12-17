@@ -1,8 +1,8 @@
 import pytest
 from uuid import uuid4
 
-from src.utils import namespace as namespace_module
-from src.engine import engine as engine_module
+from sproutdb.utils import namespace as namespace_module
+from sproutdb.engine import engine as engine_module
 
 
 @pytest.fixture(autouse=True)
