@@ -1,12 +1,19 @@
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, model_validator, field_validator
 from uuid import UUID , uuid5, uuid4
-from src.utils import get_ns_uuid
+from src.utils import get_ns_uuid, normalize_name
 
 class Node(BaseModel):
     id: UUID = Field(default_factory=uuid4) # random
     name: str
     label: str 
     props: dict = Field(default_factory=dict)
+    @field_validator("name")
+    @classmethod
+    def _check_empty_name(cls, value: str) -> str:
+        n = normalize_name(value)
+        if n == "":
+            raise ValueError("Node name cannot be empty string")
+        return value
 
 
 class Edge(BaseModel):

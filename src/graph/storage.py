@@ -1,6 +1,7 @@
 from collections import defaultdict
 from .schemas import Node, Edge, EdgeKey
 from uuid import UUID
+from src.utils import normalize_name
 from src.exceptions import EdgeNotFoundError, DuplicateNodeError, NodeNotFoundError
 
 class GraphStorage:
@@ -16,7 +17,8 @@ class GraphStorage:
             raise DuplicateNodeError(node.id)
 
         self._nodes[node.id] = node
-        self._name_idx[node.name].append(node.id)
+        normalized_name = normalize_name(node.name)
+        self._name_idx[normalized_name].append(node.id)
         self._pred[node.id]
         self._succ[node.id] # merely accessing node.id in _succ will fetch the record or create the record {} if not already there. its not dead code. 
 
@@ -81,10 +83,11 @@ class GraphStorage:
         del self._pred[node_id]
         del self._nodes[node_id]
 
-        node_ids = self._name_idx[node.name] # same list
+        normalized_name = normalize_name(node.name)
+        node_ids = self._name_idx[normalized_name] # same list
         node_ids.remove(node_id)
         if not node_ids:
-            del self._name_idx[node.name]
+            del self._name_idx[normalized_name]
 
         return node_edge_keys
 
@@ -105,4 +108,7 @@ class GraphStorage:
             raise EdgeNotFoundError(src_id, relation_type, dst_id)
 
         edge.props.update(props)
-        
+
+    def _ids_for_name(self, name: str) -> list[UUID]:
+        ids = self._name_idx.get(normalize_name(name), [])
+        return list(ids)

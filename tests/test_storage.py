@@ -29,7 +29,7 @@ class TestAddNode:
 
     def test_add_registers_name_index(self, storage, alice):
         storage._add_node(alice)
-        assert alice.id in storage._name_idx["Alice"]
+        assert alice.id in storage._ids_for_name("Alice")
 
     def test_add_initializes_empty_succ_entry(self, storage, alice):
         storage._add_node(alice)
@@ -42,7 +42,63 @@ class TestAddNode:
         storage._add_node(alice2)
 
         assert alice1.id != alice2.id
-        assert set(storage._name_idx["Alice"]) == {alice1.id, alice2.id}
+        assert set(storage._ids_for_name("Alice")) == {alice1.id, alice2.id}
+
+
+class TestNameNormalization:
+    @pytest.mark.parametrize("query", ["OpenAI", "openai", "  OPENAI ", "OpenAI\t"])
+    def test_case_and_outer_whitespace_variants_find_the_same_node(self, storage, query):
+        node = Node(name="OpenAI", label="Org")
+        storage._add_node(node)
+        assert storage._ids_for_name(query) == [node.id]
+
+    def test_internal_whitespace_runs_collapse(self, storage):
+        node = Node(name="Open  AI", label="Org")
+        storage._add_node(node)
+        assert storage._ids_for_name("open ai") == [node.id]
+
+    def test_original_display_name_is_kept(self, storage):
+        node = Node(name="OpenAI", label="Org")
+        storage._add_node(node)
+        assert storage._nodes[node.id].name == "OpenAI"
+
+    def test_variants_share_one_index_entry(self, storage):
+        n1 = Node(name="OpenAI", label="Org")
+        n2 = Node(name="openai ", label="Org")
+        storage._add_node(n1)
+        storage._add_node(n2)
+        assert set(storage._ids_for_name("OPENAI")) == {n1.id, n2.id}
+        assert len(storage._name_idx) == 1
+        assert_storage_consistent(storage)
+
+    def test_removing_one_variant_keeps_the_other(self, storage):
+        n1 = Node(name="OpenAI", label="Org")
+        n2 = Node(name="openai", label="Org")
+        storage._add_node(n1)
+        storage._add_node(n2)
+        storage._remove_node(n1.id)
+        assert storage._ids_for_name("OpenAI") == [n2.id]
+        assert_storage_consistent(storage)
+
+    def test_removing_last_node_with_non_normalized_name_fully_removes_it(self, storage):
+        """Regression: the name key was deleted by raw name ("OpenAI") after the
+        node was already gone from _nodes/_succ/_pred, raising KeyError mid-removal."""
+        node = Node(name="OpenAI", label="Org")
+        storage._add_node(node)
+        storage._remove_node(node.id)
+        assert storage._ids_for_name("openai") == []
+        assert len(storage._name_idx) == 0
+        assert_storage_consistent(storage)
+
+    def test_returned_ids_are_not_the_internal_list(self, storage, alice):
+        storage._add_node(alice)
+        storage._ids_for_name("Alice").clear()
+        assert storage._ids_for_name("Alice") == [alice.id]
+
+    @pytest.mark.parametrize("blank", ["", "   ", "\t\n"])
+    def test_blank_names_are_rejected(self, blank):
+        with pytest.raises(ValueError):
+            Node(name=blank, label="Person")
 
     def test_readding_same_node_id_raises(self, storage, alice):
         storage._add_node(alice)
