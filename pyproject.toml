@@ -5,7 +5,6 @@ description = "Add your description here"
 readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [
-    "numpy>=2.5.0",
     "pydantic>=2.13.4",
     "python-dotenv>=1.2.4",
 ]
@@ -13,8 +12,22 @@ dependencies = [
 [dependency-groups]
 dev = [
     "pytest>=9.1.1",
-    "pytest-benchmark>=5.2.3",
+    "pytest-benchmark>=5.3.1",
+    "ruff>=0.17.8",
 ]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+# pycodestyle, pyflakes, import sorting, bugbear (likely bugs)
+select = ["E", "W", "F", "I", "B"]
+# the formatter owns line length; long trailing comments are allowed
+ignore = ["E501"]
+
+[tool.ruff.lint.per-file-ignores]
+# package __init__ files re-export the public API, so "unused" imports are intentional
+"**/__init__.py" = ["F401"]

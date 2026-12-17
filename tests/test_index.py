@@ -1,9 +1,12 @@
-import pytest
 from uuid import uuid4
 
-from src.graph.storage import GraphStorage
-from src.graph.index import GraphIndex
-from src.graph.schemas import Node, Edge
+import pytest
+
+from sproutdb.exceptions import EdgeNotFoundError, IndexOutOfSyncError, NodeNotFoundError
+from sproutdb.graph.index import GraphIndex
+from sproutdb.graph.schemas import Edge, Node
+from sproutdb.graph.storage import GraphStorage
+from tests.helpers import assert_index_consistent
 
 
 @pytest.fixture
@@ -226,3 +229,89 @@ class TestEdgeIdentity:
         e1 = Edge(src_id=alice.id, dst_id=bob.id, relation_type="follows")
         e2 = Edge(src_id=alice.id, dst_id=bob.id, relation_type="blocked_by")
         assert e1.id != e2.id
+
+
+@pytest.fixture
+def trio(index, alice, bob, carol):
+    """alice -follows-> bob, alice -follows-> carol, carol -follows-> alice."""
+    for n in (alice, bob, carol):
+        index.add_node(n)
+    index.add_edge(Edge(src_id=alice.id, dst_id=bob.id, relation_type="follows"))
+    index.add_edge(Edge(src_id=alice.id, dst_id=carol.id, relation_type="follows"))
+    index.add_edge(Edge(src_id=carol.id, dst_id=alice.id, relation_type="follows"))
+    return index, alice, bob, carol
+
+
+class TestRemoveEdge:
+    def test_removes_dst_from_relation_index_and_keeps_siblings(self, trio):
+        index, alice, bob, carol = trio
+        index.remove_edge((alice.id, "follows", bob.id))
+
+        assert index.get_neighbors_by_relation_type(alice.id, "follows") == [carol.id]
+        assert_index_consistent(index)
+
+    def test_relation_filtered_edges_no_longer_crash_after_removal(self, trio):
+        """Regression: storage removal alone left bob in relation_index, so
+        get_neighbor_edges_by_relation_type called get_edge on a deleted edge."""
+        index, alice, bob, carol = trio
+        index.remove_edge((alice.id, "follows", bob.id))
+
+        assert set(index.get_neighbor_edges_by_relation_type(alice.id, "follows")) == {carol.id}
+
+    def test_last_edge_of_a_relation_prunes_the_relation_key(self, index, alice, bob):
+        index.add_node(alice)
+        index.add_node(bob)
+        index.add_edge(Edge(src_id=alice.id, dst_id=bob.id, relation_type="follows"))
+        index.remove_edge((alice.id, "follows", bob.id))
+
+        assert "follows" not in index.relation_index
+        assert_index_consistent(index)
+
+    def test_miss_raises_before_index_is_touched(self, trio):
+        index, alice, bob, carol = trio
+        before = {r: {s: list(d) for s, d in by.items()} for r, by in index.relation_index.items()}
+        with pytest.raises(EdgeNotFoundError):
+            index.remove_edge((alice.id, "nope", bob.id))
+        assert {r: {s: list(d) for s, d in by.items()} for r, by in index.relation_index.items()} == before
+        assert_index_consistent(index)
+
+    def test_drifted_index_raises_index_out_of_sync(self, trio):
+        index, alice, bob, carol = trio
+        index.relation_index["follows"][alice.id].remove(bob.id)  # simulate drift
+        with pytest.raises(IndexOutOfSyncError):
+            index._unindex_edge((alice.id, "follows", bob.id))
+
+
+class TestRemoveNode:
+    def test_cleans_relation_index_where_node_is_src_or_dst(self, trio):
+        index, alice, bob, carol = trio
+        index.remove_node(alice.id)
+
+        # carol -follows-> alice lived under carol's src key; it must be gone too
+        assert index.get_neighbors_by_relation_type(carol.id, "follows") == []
+        assert index.get_neighbors_by_relation_type(alice.id, "follows") == []
+        assert "follows" not in index.relation_index
+        assert_index_consistent(index)
+
+    def test_cleans_label_indexes_and_keeps_same_label_siblings(self, trio):
+        index, alice, bob, carol = trio
+        index.remove_node(alice.id)
+
+        assert index.get_nodes_by_label("Person") == [bob.id]
+        assert alice.id not in index.node_to_label_index
+        with pytest.raises(KeyError):
+            index.get_node_label(alice.id)
+        assert_index_consistent(index)
+
+    def test_last_node_with_a_label_prunes_the_label_key(self, trio):
+        index, alice, bob, carol = trio
+        index.remove_node(carol.id)
+
+        assert "Robot" not in index.label_to_node_index
+        assert_index_consistent(index)
+
+    def test_unknown_node_raises_and_leaves_index_untouched(self, trio):
+        index, *_ = trio
+        with pytest.raises(NodeNotFoundError):
+            index.remove_node(uuid4())
+        assert_index_consistent(index)

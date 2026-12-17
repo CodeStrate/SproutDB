@@ -1,6 +1,10 @@
-from src.graph import GraphStorage, GraphIndex, Node
+from typing import Any
 from uuid import UUID
-from .exceptions import NodeNotFoundError, AmbiguousNodeNameError 
+
+from sproutdb.exceptions import AmbiguousNodeNameError, NodeNotFoundError
+from sproutdb.graph import GraphIndex, GraphStorage, Node
+from sproutdb.utils import PropPath, as_prop_path
+
 
 class NodeOperations:
     def __init__(self, store: GraphStorage, index: GraphIndex):
@@ -22,7 +26,7 @@ class NodeOperations:
         return node_id in self.store._nodes
 
     def find_nodes(self, node_name: str) -> list[Node]:
-        node_ids = self.store._name_idx.get(node_name, [])
+        node_ids = self.store._ids_for_name(node_name)
         return [self.store._nodes[node_id] for node_id in node_ids]
 
     def find_node(self, node_name: str) -> Node:
@@ -38,8 +42,27 @@ class NodeOperations:
         try:
             return self.index.get_node_label(node_id)
         except KeyError:
-            raise NodeNotFoundError(node_id=node_id)
+            raise NodeNotFoundError(node_id=node_id) from None
 
     def get_nodes_by_label(self, label: str) -> list[Node]:
         node_ids = self.index.get_nodes_by_label(label)
         return [self.store._nodes[node_id] for node_id in node_ids]
+
+    def merge_node(self, name: str, label: str, props: dict | None = None) -> Node:
+        node_candidates = list(filter(lambda n: n.label == label, self.find_nodes(name)))
+        if len(node_candidates) == 0:
+            return self.add_node(name, label, props)
+        elif len(node_candidates) == 1:
+            if props is not None:
+                self.store._update_node_props(node_id=node_candidates[0].id, props=props)
+            return node_candidates[0]
+        else:
+            raise AmbiguousNodeNameError(name, node_candidates)
+
+    def update_node_props(self, node_id: UUID, props: dict) -> Node:
+        self.store._update_node_props(node_id, props)
+        return self.store._find_node(node_id)
+
+    def set_node_prop(self, node_id: UUID, path: str | PropPath, value: Any) -> Node:
+        self.store._set_node_prop(node_id, as_prop_path(path), value)
+        return self.store._find_node(node_id)

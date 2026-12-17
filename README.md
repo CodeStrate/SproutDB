@@ -1,1 +1,2 @@
-# PixiDB: Your Local GraphDB
+# SproutDB: Your Local GraphDB
+README WIP
