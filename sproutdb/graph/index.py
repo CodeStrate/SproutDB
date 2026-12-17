@@ -41,10 +41,11 @@ class GraphIndex:
         if not ids:
             del self.label_to_node_index[label]
 
-    def add_edge(self, edge: Edge):
-        self.store._add_edge(edge)
+    def add_edge(self, edge: Edge) -> Edge:
+        new_edge = self.store._add_edge(edge)
         if edge.dst_id not in self.relation_index[edge.relation_type][edge.src_id]:
             self.relation_index[edge.relation_type][edge.src_id].append(edge.dst_id)
+        return new_edge
 
     def remove_edge(self, key: EdgeKey) -> None:
         self.store._remove_edge(key)

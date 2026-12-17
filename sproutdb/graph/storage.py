@@ -50,11 +50,12 @@ class GraphStorage:
 
         key: EdgeKey = (edge.src_id, edge.relation_type, edge.dst_id)
 
-
         # duplicate edge relation is prop update
         if edge.relation_type in edge_by_relation:
             existing_edge = edge_by_relation[edge.relation_type]
-            existing_edge.props = merge_props(existing_edge.props, edge.props, self._edge_counts[key], self._edge_pins[key])
+            existing_edge.props = merge_props(
+                existing_edge.props, edge.props, self._edge_counts[key], self._edge_pins[key]
+            )
             return existing_edge
 
         # seed edge props
@@ -76,10 +77,10 @@ class GraphStorage:
         return self._pred.get(node_id, {})
 
     def _find_node(self, node_id: UUID) -> Node:
-            node = self._nodes.get(node_id)
-            if node is None:
-                raise NodeNotFoundError(node_id)
-            return node
+        node = self._nodes.get(node_id)
+        if node is None:
+            raise NodeNotFoundError(node_id)
+        return node
 
     def _find_edge(self, key: EdgeKey) -> Edge:
         src_id, relation_type, dst_id = key
@@ -110,7 +111,6 @@ class GraphStorage:
         if not self._pred[dst_id][src_id]:
             del self._pred[dst_id][src_id]
 
-
     def _remove_node(self, node_id: UUID) -> set[EdgeKey]:
         node = self._find_node(node_id)
         node_edge_keys = set()
@@ -130,7 +130,6 @@ class GraphStorage:
         del self._nodes[node_id]
         del self._node_counts[node_id]
         del self._node_pins[node_id]
-
 
         normalized_name = normalize_name(node.name)
         node_ids = self._name_idx[normalized_name]  # same list

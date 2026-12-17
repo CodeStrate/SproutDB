@@ -9,6 +9,15 @@ PropPath = tuple[str, ...]  # ellipsis here just makes it a tuple of strings of 
 VoteCounts = dict[PropPath, Counter]
 
 
+def as_prop_path(path: str | PropPath) -> PropPath:
+    """A bare string means a top-level key: "age" -> ("age",)."""
+    if isinstance(path, str):
+        return (path,)
+    if not isinstance(path, tuple) or not all(isinstance(part, str) for part in path):
+        raise TypeError(f"prop path must be a str or a tuple of str, got {path!r}")
+    return path
+
+
 # count a vote
 def _count_vote(counts: VoteCounts, path: PropPath, value: Any) -> None:
     val_key = json.dumps(value, sort_keys=True)
@@ -81,6 +90,7 @@ def merge_props(
 
     return current_props
 
+
 def set_prop_at(props: dict, path: PropPath, value: Any) -> dict:
     if len(path) == 0:
         raise ValueError(f"Props path is empty. Cannot set prop: {value}") from None
@@ -92,12 +102,10 @@ def set_prop_at(props: dict, path: PropPath, value: Any) -> dict:
         child = current.get(key, {})
         if not isinstance(child, dict):
             raise TypeError(f"Path contains non-dict levels: {child} : {type(child)}") from None
-        child = dict(child) # copy level
-        current[key] = child # assign
-        current = child # go down the level
+        child = dict(child)  # copy level
+        current[key] = child  # assign
+        current = child  # go down the level
 
     # assign value at the last level
     current[path[-1]] = deepcopy(value)
     return result_props
-
-

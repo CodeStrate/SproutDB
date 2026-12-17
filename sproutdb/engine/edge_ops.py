@@ -1,6 +1,8 @@
+from typing import Any
 from uuid import UUID
 
 from sproutdb.graph import Edge, GraphIndex, GraphStorage
+from sproutdb.utils import PropPath, as_prop_path
 
 from ..exceptions import EdgeNotFoundError, NodeNotFoundError
 
@@ -10,20 +12,20 @@ class EdgeOperations:
         self.store = store
         self.index = index
 
-    def add_edge(self, src_id: UUID, dst_id: UUID, relation_type: str, props: dict | None = None) -> Edge:
+    def _require_endpoints(self, src_id: UUID, dst_id: UUID) -> None:
+        # name the exact missing node instead of reporting a generic missing edge
         if src_id not in self.store._nodes:
             raise NodeNotFoundError(node_id=src_id)
         if dst_id not in self.store._nodes:
             raise NodeNotFoundError(node_id=dst_id)
+
+    def add_edge(self, src_id: UUID, dst_id: UUID, relation_type: str, props: dict | None = None) -> Edge:
+        self._require_endpoints(src_id, dst_id)
         new_edge = Edge(src_id=src_id, dst_id=dst_id, relation_type=relation_type, props=props or {})
-        self.index.add_edge(new_edge)
-        return new_edge
+        return self.index.add_edge(new_edge)
 
     def get_edge(self, src_id: UUID, relation_type: str, dst_id: UUID) -> Edge:
-        if src_id not in self.store._nodes:
-            raise NodeNotFoundError(node_id=src_id)
-        if dst_id not in self.store._nodes:
-            raise NodeNotFoundError(node_id=dst_id)
+        self._require_endpoints(src_id, dst_id)
         try:
             return self.index.get_edge((src_id, relation_type, dst_id))
         except KeyError:
@@ -44,3 +46,15 @@ class EdgeOperations:
             for dst_id in dst_ids:
                 edges.append(self.index.get_edge((src_id, relation_type, dst_id)))
         return edges
+
+    def update_edge_props(self, src_id: UUID, relation_type: str, dst_id: UUID, props: dict) -> Edge:
+        self._require_endpoints(src_id, dst_id)
+        key = (src_id, relation_type, dst_id)
+        self.store._update_edge_props(key, props)
+        return self.store._find_edge(key)
+
+    def set_edge_prop(self, src_id: UUID, relation_type: str, dst_id: UUID, path: str | PropPath, value: Any) -> Edge:
+        self._require_endpoints(src_id, dst_id)
+        key = (src_id, relation_type, dst_id)
+        self.store._set_edge_prop(key, as_prop_path(path), value)
+        return self.store._find_edge(key)

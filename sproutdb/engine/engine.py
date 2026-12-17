@@ -1,9 +1,10 @@
 import os
+from typing import Any
 from uuid import UUID, uuid4
 
 from sproutdb.graph import Edge, GraphIndex, GraphStorage, Node
 from sproutdb.traversal import GraphTraversal
-from sproutdb.utils import NAMESPACE_FILE, SPROUTDB_DIR
+from sproutdb.utils import NAMESPACE_FILE, SPROUTDB_DIR, PropPath
 
 from .edge_ops import EdgeOperations
 from .node_ops import NodeOperations
@@ -48,6 +49,15 @@ class SproutDB:
     def get_node_label(self, node_id: UUID) -> str:
         return self._node_ops.get_node_label(node_id)
 
+    def merge_node(self, name: str, label: str, props: dict | None = None) -> Node:
+        return self._node_ops.merge_node(name, label, props)
+
+    def update_node_props(self, node_id: UUID, props: dict) -> Node:
+        return self._node_ops.update_node_props(node_id, props)
+
+    def set_node_prop(self, node_id: UUID, path: str | PropPath, value: Any) -> Node:
+        return self._node_ops.set_node_prop(node_id, path, value)
+
     # -- edge operations --
     def add_edge(self, src_id: UUID, dst_id: UUID, relation_type: str, props: dict | None = None) -> Edge:
         return self._edge_ops.add_edge(src_id, dst_id, relation_type, props)
@@ -66,6 +76,12 @@ class SproutDB:
 
     def get_edges_by_relation_type(self, relation_type: str) -> list[Edge]:
         return self._edge_ops.get_edges_by_relation_type(relation_type)
+
+    def update_edge_props(self, src_id: UUID, relation_type: str, dst_id: UUID, props: dict) -> Edge:
+        return self._edge_ops.update_edge_props(src_id, relation_type, dst_id, props)
+
+    def set_edge_prop(self, src_id: UUID, relation_type: str, dst_id: UUID, path: str | PropPath, value: Any) -> Edge:
+        return self._edge_ops.set_edge_prop(src_id, relation_type, dst_id, path, value)
 
     # -- traversal --
     def bfs(

@@ -1,7 +1,9 @@
+from typing import Any
 from uuid import UUID
 
 from sproutdb.exceptions import AmbiguousNodeNameError, NodeNotFoundError
 from sproutdb.graph import GraphIndex, GraphStorage, Node
+from sproutdb.utils import PropPath, as_prop_path
 
 
 class NodeOperations:
@@ -56,3 +58,11 @@ class NodeOperations:
             return node_candidates[0]
         else:
             raise AmbiguousNodeNameError(name, node_candidates)
+
+    def update_node_props(self, node_id: UUID, props: dict) -> Node:
+        self.store._update_node_props(node_id, props)
+        return self.store._find_node(node_id)
+
+    def set_node_prop(self, node_id: UUID, path: str | PropPath, value: Any) -> Node:
+        self.store._set_node_prop(node_id, as_prop_path(path), value)
+        return self.store._find_node(node_id)
