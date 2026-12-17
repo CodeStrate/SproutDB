@@ -1,7 +1,7 @@
 from collections import Counter
 
-from sproutdb.graph.storage import GraphStorage
 from sproutdb.graph.index import GraphIndex
+from sproutdb.graph.storage import GraphStorage
 
 
 def assert_storage_consistent(store: GraphStorage) -> None:

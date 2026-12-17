@@ -1,9 +1,10 @@
-import pytest
 from uuid import uuid4
 
+import pytest
+
+from sproutdb.exceptions import EdgeNotFoundError, NodeNotFoundError
+from sproutdb.graph.schemas import Edge, Node
 from sproutdb.graph.storage import GraphStorage
-from sproutdb.graph.schemas import Node, Edge
-from sproutdb.exceptions import NodeNotFoundError, EdgeNotFoundError
 from tests.helpers import assert_storage_consistent
 
 
@@ -171,6 +172,7 @@ class TestNeighbors:
 
     def test_neighbors_empty_for_unknown_node(self, storage):
         from uuid import uuid4
+
         assert storage._neighbors(uuid4()) == {}
 
     def test_neighbors_groups_by_dst_then_relation_type(self, storage, alice, bob):

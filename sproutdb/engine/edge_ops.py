@@ -1,6 +1,8 @@
-from sproutdb.graph import GraphStorage, GraphIndex, Edge
-from ..exceptions import NodeNotFoundError, EdgeNotFoundError
 from uuid import UUID
+
+from sproutdb.graph import Edge, GraphIndex, GraphStorage
+
+from ..exceptions import EdgeNotFoundError, NodeNotFoundError
 
 
 class EdgeOperations:
@@ -25,7 +27,7 @@ class EdgeOperations:
         try:
             return self.index.get_edge((src_id, relation_type, dst_id))
         except KeyError:
-            raise EdgeNotFoundError(src_id, relation_type, dst_id)
+            raise EdgeNotFoundError(src_id, relation_type, dst_id) from None
 
     def get_neighbors(self, node_id: UUID) -> dict[UUID, dict[str, Edge]]:
         return self.index.get_neighbors(node_id)
@@ -42,4 +44,3 @@ class EdgeOperations:
             for dst_id in dst_ids:
                 edges.append(self.index.get_edge((src_id, relation_type, dst_id)))
         return edges
-

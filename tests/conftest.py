@@ -1,8 +1,9 @@
-import pytest
 from uuid import uuid4
 
-from sproutdb.utils import namespace as namespace_module
+import pytest
+
 from sproutdb.engine import engine as engine_module
+from sproutdb.utils import namespace as namespace_module
 
 
 @pytest.fixture(autouse=True)

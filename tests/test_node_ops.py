@@ -1,9 +1,8 @@
 import pytest
-from uuid import uuid4
 
-from sproutdb.graph import GraphStorage, GraphIndex
 from sproutdb.engine.node_ops import NodeOperations
-from sproutdb.exceptions import NodeNotFoundError, AmbiguousNodeNameError
+from sproutdb.exceptions import AmbiguousNodeNameError, NodeNotFoundError
+from sproutdb.graph import GraphIndex, GraphStorage
 from tests.helpers import assert_index_consistent
 
 

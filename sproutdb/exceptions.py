@@ -1,10 +1,18 @@
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
 from uuid import UUID
-from sproutdb.graph.schemas import Node, EdgeKey
+
+# Type-hint-only import: graph imports this module, so a runtime import here would be circular.
+if TYPE_CHECKING:
+    from sproutdb.graph.schemas import EdgeKey, Node
+
 
 class SproutDBError(Exception):
     # KeyError.__str__ repr-quotes its message; keep plain text for every subclass.
     def __str__(self) -> str:
         return str(self.args[0]) if self.args else ""
+
 
 class NodeNotFoundError(SproutDBError, KeyError):
     def __init__(self, node_id: UUID | None = None, name: str | None = None):
@@ -13,12 +21,14 @@ class NodeNotFoundError(SproutDBError, KeyError):
         identifier = f"id={node_id}" if node_id is not None else f"name={name!r}"
         super().__init__(f"No node found with {identifier}")
 
+
 class EdgeNotFoundError(SproutDBError, KeyError):
     def __init__(self, src_id: UUID | None, relation_type: str | None, dst_id: UUID | None):
         self.src_id = src_id
         self.dst_id = dst_id
         self.relation_type = relation_type
         super().__init__(f"No Edge ({src_id} -> {relation_type} -> {dst_id}) found.")
+
 
 class AmbiguousNodeNameError(SproutDBError):
     def __init__(self, name: str, matches: list[Node]):
@@ -27,20 +37,27 @@ class AmbiguousNodeNameError(SproutDBError):
         # create a small preview so performance doesn't slog on large Node numbers
         preview = ", ".join(str(n.id) for n in matches[:2])
         remaining = len(matches) - 2
-        suffix = f", and {remaining} more" if remaining > 0 else "" # no suffix if only 2 matches
-        super().__init__(f"{len(matches)} nodes named {name!r}: {preview}{suffix}") # !r = includes '' using repr() so "'Alice'" instead of just "Alice"
+        suffix = f", and {remaining} more" if remaining > 0 else ""  # no suffix if only 2 matches
+        super().__init__(
+            f"{len(matches)} nodes named {name!r}: {preview}{suffix}"
+        )  # !r = includes '' using repr() so "'Alice'" instead of just "Alice"
+
 
 class DuplicateNodeError(SproutDBError, ValueError):
     def __init__(self, node_id: UUID):
         self.node_id = node_id
         super().__init__(f"Node with id={node_id} already exists.")
 
+
 class NegativeWeightError(SproutDBError, ValueError):
     def __init__(self, src_id: UUID, dst_id: UUID, weight: float):
         self.src_id = src_id
         self.dst_id = dst_id
         self.weight = weight
-        super().__init__(f"Negative edge weight ({weight}) between {src_id} and {dst_id} is not supported by Dijkstra's algorithm.")
+        super().__init__(
+            f"Negative edge weight ({weight}) between {src_id} and {dst_id} is not supported by Dijkstra's algorithm."
+        )
+
 
 class IndexOutOfSyncError(SproutDBError, RuntimeError):
     def __init__(self, key: EdgeKey):

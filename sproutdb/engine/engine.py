@@ -1,11 +1,12 @@
-from uuid import uuid4, UUID
 import os
+from uuid import UUID, uuid4
 
-from sproutdb.utils import SPROUTDB_DIR, NAMESPACE_FILE
-from sproutdb.graph import GraphStorage, GraphIndex, Node, Edge
+from sproutdb.graph import Edge, GraphIndex, GraphStorage, Node
 from sproutdb.traversal import GraphTraversal
-from .node_ops import NodeOperations
+from sproutdb.utils import NAMESPACE_FILE, SPROUTDB_DIR
+
 from .edge_ops import EdgeOperations
+from .node_ops import NodeOperations
 
 
 class SproutDB:
@@ -67,8 +68,12 @@ class SproutDB:
         return self._edge_ops.get_edges_by_relation_type(relation_type)
 
     # -- traversal --
-    def bfs(self, start: UUID, relation_type: str | None = None, node_label: str | None = None, max_depth: int | None = None) -> list[tuple]:
+    def bfs(
+        self, start: UUID, relation_type: str | None = None, node_label: str | None = None, max_depth: int | None = None
+    ) -> list[tuple]:
         return self._traversal.bfs(start, relation_type, node_label, max_depth)
 
-    def shortest_path(self, start: UUID, end: UUID, weight_key: str | None = None, relation_type: str | None = None) -> list[UUID]:
+    def shortest_path(
+        self, start: UUID, end: UUID, weight_key: str | None = None, relation_type: str | None = None
+    ) -> list[UUID]:
         return self._traversal.shortest_path(start, end, weight_key, relation_type)

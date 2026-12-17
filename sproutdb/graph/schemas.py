@@ -1,12 +1,46 @@
-from pydantic import BaseModel, Field, model_validator, field_validator
-from uuid import UUID , uuid5, uuid4
+from typing import Annotated
+from uuid import UUID, uuid4, uuid5
+
+from pydantic import (
+    AllowInfNan,
+    BaseModel,
+    Field,
+    Strict,
+    StrictBool,
+    StrictInt,
+    StrictStr,
+    TypeAdapter,
+    field_validator,
+    model_validator,
+)
+from typing_extensions import TypeAliasType
+
 from sproutdb.utils import get_ns_uuid, normalize_name
 
+# props validation
+StrictJson = TypeAliasType(
+    "StrictJson",
+    Annotated[dict[StrictStr, "StrictJson"], Strict()]
+    | Annotated[list["StrictJson"], Strict()]
+    | StrictStr
+    | StrictInt
+    | Annotated[float, Strict(), AllowInfNan(False)]
+    | StrictBool
+    | None,
+)
+
+# A defined props type
+Props = Annotated[dict[StrictStr, StrictJson], Strict()]
+
+props_adapter = TypeAdapter(Props)
+
+
 class Node(BaseModel):
-    id: UUID = Field(default_factory=uuid4) # random
+    id: UUID = Field(default_factory=uuid4)  # random
     name: str
-    label: str 
-    props: dict = Field(default_factory=dict)
+    label: str
+    props: Props = Field(default_factory=dict)
+
     @field_validator("name")
     @classmethod
     def _check_empty_name(cls, value: str) -> str:
@@ -17,17 +51,18 @@ class Node(BaseModel):
 
 
 class Edge(BaseModel):
-    id: UUID | None = None # random but deterministic, for serialization cycles and deduplication
+    id: UUID | None = None  # random but deterministic, for serialization cycles and deduplication
     src_id: UUID
     dst_id: UUID
     relation_type: str
-    props: dict = Field(default_factory=dict)
+    props: Props = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def _set_id(self):
         if self.id is None:
-            pixidb_ns = get_ns_uuid()
-            self.id = uuid5(pixidb_ns, f"{self.src_id}:{self.relation_type}:{self.dst_id}")
+            sproutdb_ns = get_ns_uuid()
+            self.id = uuid5(sproutdb_ns, f"{self.src_id}:{self.relation_type}:{self.dst_id}")
         return self
 
-EdgeKey = tuple[UUID, str, UUID] # src , rel type , dst
+
+EdgeKey = tuple[UUID, str, UUID]  # src , rel type , dst

@@ -1,17 +1,25 @@
 from collections import defaultdict
-from .schemas import Node, Edge, EdgeKey
 from uuid import UUID
+
+from sproutdb.exceptions import DuplicateNodeError, EdgeNotFoundError, NodeNotFoundError
 from sproutdb.utils import normalize_name
-from sproutdb.exceptions import EdgeNotFoundError, DuplicateNodeError, NodeNotFoundError
+
+from .schemas import Edge, EdgeKey, Node
+
 
 class GraphStorage:
     def __init__(self):
-        self._nodes: dict[UUID, Node] = {} # node_id -> Node object , stays plain dict
-        self._pred: defaultdict[UUID, defaultdict[UUID, dict[str, Edge]]] = defaultdict(lambda: defaultdict(dict)) # dst_id -> src_id (reverse: keyed from dst)
-        self._succ: defaultdict[UUID, defaultdict[UUID, dict[str, Edge]]] = defaultdict(lambda: defaultdict(dict)) # src_id -> dst_id (keyed from src)
-        self._name_idx: defaultdict[str, list[UUID]] = defaultdict(list) # name -> [node_id, ...] can support duplicate names (i.e. Bob can be 2 diff nodes)
+        self._nodes: dict[UUID, Node] = {}  # node_id -> Node object , stays plain dict
+        self._pred: defaultdict[UUID, defaultdict[UUID, dict[str, Edge]]] = defaultdict(
+            lambda: defaultdict(dict)
+        )  # dst_id -> src_id (reverse: keyed from dst)
+        self._succ: defaultdict[UUID, defaultdict[UUID, dict[str, Edge]]] = defaultdict(
+            lambda: defaultdict(dict)
+        )  # src_id -> dst_id (keyed from src)
+        self._name_idx: defaultdict[str, list[UUID]] = defaultdict(
+            list
+        )  # name -> [node_id, ...] can support duplicate names (i.e. Bob can be 2 diff nodes)
 
-    
     def _add_node(self, node: Node) -> None:
         if node.id in self._nodes:
             raise DuplicateNodeError(node.id)
@@ -20,11 +28,13 @@ class GraphStorage:
         normalized_name = normalize_name(node.name)
         self._name_idx[normalized_name].append(node.id)
         self._pred[node.id]
-        self._succ[node.id] # merely accessing node.id in _succ will fetch the record or create the record {} if not already there. its not dead code. 
+        self._succ[
+            node.id
+        ]  # merely accessing node.id in _succ will fetch the record or create the record {} if not already there. its not dead code.
 
     def _add_edge(self, edge: Edge) -> None:
         if edge.src_id not in self._nodes or edge.dst_id not in self._nodes:
-            raise KeyError(f"Both edge endpoints must exist in the graph.")
+            raise KeyError("Both edge endpoints must exist in the graph.")
 
         edge_by_dst = self._succ[edge.src_id]
         edge_by_relation = edge_by_dst[edge.dst_id]
@@ -34,15 +44,19 @@ class GraphStorage:
             edge_by_relation[edge.relation_type].props.update(edge.props)
             return
 
-        edge_by_relation[edge.relation_type] = edge # edge by relation type gets assigned here so never should need a default
-        self._pred[edge.dst_id][edge.src_id][edge.relation_type] = edge # pred is storing backwards; not a copy its a shared ref with _succ.
+        edge_by_relation[edge.relation_type] = (
+            edge  # edge by relation type gets assigned here so never should need a default
+        )
+        self._pred[edge.dst_id][edge.src_id][edge.relation_type] = (
+            edge  # pred is storing backwards; not a copy its a shared ref with _succ.
+        )
 
     def _neighbors(self, node_id: UUID) -> dict[UUID, dict[str, Edge]]:
         return self._succ.get(node_id, {})
-    
+
     def _predecessors(self, node_id: UUID) -> dict[UUID, dict[str, Edge]]:
         return self._pred.get(node_id, {})
-    
+
     def _remove_edge(self, key: EdgeKey) -> None:
         src_id, relation_type, dst_id = key
         # find the edge
@@ -84,7 +98,7 @@ class GraphStorage:
         del self._nodes[node_id]
 
         normalized_name = normalize_name(node.name)
-        node_ids = self._name_idx[normalized_name] # same list
+        node_ids = self._name_idx[normalized_name]  # same list
         node_ids.remove(node_id)
         if not node_ids:
             del self._name_idx[normalized_name]
@@ -95,7 +109,7 @@ class GraphStorage:
         node = self._nodes.get(node_id)
         if node is None:
             raise NodeNotFoundError(node_id=node_id)
-        
+
         node.props.update(props)
 
     def _update_edge_props(self, key: EdgeKey, props: dict) -> None:

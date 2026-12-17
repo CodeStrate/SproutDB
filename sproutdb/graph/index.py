@@ -1,17 +1,18 @@
 from collections import defaultdict
 from uuid import UUID
-from .schemas import Node, Edge, EdgeKey
-from .storage import GraphStorage
+
 from sproutdb.exceptions import IndexOutOfSyncError
+
+from .schemas import Edge, EdgeKey, Node
+from .storage import GraphStorage
 
 
 class GraphIndex:
     def __init__(self, store: GraphStorage):
         self.relation_index: defaultdict[str, defaultdict[UUID, list[UUID]]] = defaultdict(lambda: defaultdict(list))
-        self.label_to_node_index: dict[str, list[UUID]] = defaultdict(list) # label : [node_ids...]
-        self.node_to_label_index: dict[UUID, str] = {} # node_id : label
+        self.label_to_node_index: dict[str, list[UUID]] = defaultdict(list)  # label : [node_ids...]
+        self.node_to_label_index: dict[UUID, str] = {}  # node_id : label
         self.store = store
-
 
     def _unindex_edge(self, key: EdgeKey) -> None:
         src_id, relation_type, dst_id = key
@@ -40,8 +41,6 @@ class GraphIndex:
         if not ids:
             del self.label_to_node_index[label]
 
-
-
     def add_edge(self, edge: Edge):
         self.store._add_edge(edge)
         if edge.dst_id not in self.relation_index[edge.relation_type][edge.src_id]:
@@ -62,7 +61,7 @@ class GraphIndex:
 
     def get_neighbors(self, node_id: UUID):
         return self.store._neighbors(node_id)
-    
+
     def get_edge(self, key: EdgeKey) -> Edge:
         src_id, relation_type, dst_id = key
         neighbors = self.store._neighbors(src_id)

@@ -1,8 +1,9 @@
 import functools
 import os
-import warnings
 from uuid import UUID
+
 from sproutdb.utils.constants import NAMESPACE_FILE
+
 
 @functools.cache
 def get_ns_uuid():

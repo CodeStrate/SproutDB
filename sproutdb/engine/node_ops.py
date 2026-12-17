@@ -1,6 +1,8 @@
-from sproutdb.graph import GraphStorage, GraphIndex, Node
 from uuid import UUID
-from sproutdb.exceptions import NodeNotFoundError, AmbiguousNodeNameError
+
+from sproutdb.exceptions import AmbiguousNodeNameError, NodeNotFoundError
+from sproutdb.graph import GraphIndex, GraphStorage, Node
+
 
 class NodeOperations:
     def __init__(self, store: GraphStorage, index: GraphIndex):
@@ -38,7 +40,7 @@ class NodeOperations:
         try:
             return self.index.get_node_label(node_id)
         except KeyError:
-            raise NodeNotFoundError(node_id=node_id)
+            raise NodeNotFoundError(node_id=node_id) from None
 
     def get_nodes_by_label(self, label: str) -> list[Node]:
         node_ids = self.index.get_nodes_by_label(label)
@@ -53,4 +55,4 @@ class NodeOperations:
                 self.store._update_node_props(node_id=node_candidates[0].id, props=props)
             return node_candidates[0]
         else:
-            raise AmbiguousNodeNameError(name, node_candidates)     
+            raise AmbiguousNodeNameError(name, node_candidates)
