@@ -139,13 +139,17 @@ class TestAddEdge:
         fetched = storage._neighbors(alice.id)[bob.id]["follows"]
         assert fetched.props == {"since": 2020, "weight": 5}
 
-    def test_readding_same_triple_new_props_win_on_conflict(self, storage, alice, bob):
+    def test_readding_same_triple_resolves_conflicts_by_majority(self, storage, alice, bob):
         storage._add_node(alice)
         storage._add_node(bob)
-        storage._add_edge(Edge(src_id=alice.id, dst_id=bob.id, relation_type="follows", props={"weight": 1}))
-        storage._add_edge(Edge(src_id=alice.id, dst_id=bob.id, relation_type="follows", props={"weight": 2}))
+        follows = dict(src_id=alice.id, dst_id=bob.id, relation_type="follows")
+        storage._add_edge(Edge(**follows, props={"weight": 1}))
 
-        assert storage._neighbors(alice.id)[bob.id]["follows"].props == {"weight": 2}
+        storage._add_edge(Edge(**follows, props={"weight": 2}))
+        assert storage._neighbors(alice.id)[bob.id]["follows"].props == {"weight": 1}  # 1-1 tie keeps current
+
+        storage._add_edge(Edge(**follows, props={"weight": 2}))
+        assert storage._neighbors(alice.id)[bob.id]["follows"].props == {"weight": 2}  # 2-1 majority flips
 
     def test_multiple_relation_types_between_same_pair_coexist(self, storage, alice, bob):
         storage._add_node(alice)
@@ -244,10 +248,14 @@ class TestPredecessors:
 
 
 class TestUpdateNodeProps:
-    def test_merges_and_new_wins(self, storage, alice):
-        storage._add_node(alice)
+    def test_adds_new_keys_and_resolves_conflicts_by_majority(self, storage, alice):
+        storage._add_node(alice)  # age 30, seeded with one vote
+
         storage._update_node_props(alice.id, {"age": 31, "city": "Pune"})
-        assert storage._nodes[alice.id].props == {"age": 31, "city": "Pune"}
+        assert storage._nodes[alice.id].props == {"age": 30, "city": "Pune"}  # 1-1 tie keeps current
+
+        storage._update_node_props(alice.id, {"age": 31})
+        assert storage._nodes[alice.id].props["age"] == 31  # 2-1 majority flips
 
     def test_unknown_node_raises(self, storage):
         with pytest.raises(NodeNotFoundError):
@@ -259,9 +267,10 @@ class TestUpdateEdgeProps:
         storage, alice, bob = pair
         edge_id = storage._succ[alice.id][bob.id]["follows"].id
         storage._update_edge_props((alice.id, "follows", bob.id), {"since": 2021, "weight": 5})
+        storage._update_edge_props((alice.id, "follows", bob.id), {"since": 2021})
 
         edge = storage._succ[alice.id][bob.id]["follows"]
-        assert edge.props == {"since": 2021, "weight": 5}
+        assert edge.props == {"since": 2021, "weight": 5}  # 2021 won 2-1, weight was new
         assert storage._pred[bob.id][alice.id]["follows"] is edge
         assert edge.id == edge_id  # id comes from (src, rel, dst), not props
         assert_storage_consistent(storage)
@@ -375,3 +384,79 @@ class TestRemoveNode:
     def test_unknown_node_raises(self, storage):
         with pytest.raises(NodeNotFoundError):
             storage._remove_node(uuid4())
+
+
+class TestSetProp:
+    def test_sets_and_pins_a_top_level_key(self, storage, alice):
+        storage._add_node(alice)
+        storage._set_node_prop(alice.id, ("age",), 40)
+        assert storage._nodes[alice.id].props["age"] == 40
+        assert ("age",) in storage._node_pins[alice.id]
+
+    def test_pinned_value_survives_a_majority_of_updates(self, storage, alice):
+        storage._add_node(alice)
+        storage._set_node_prop(alice.id, ("age",), 40)
+        for _ in range(5):
+            storage._update_node_props(alice.id, {"age": 99})
+        assert storage._nodes[alice.id].props["age"] == 40
+
+    def test_manual_set_does_not_vote(self, storage, alice):
+        storage._add_node(alice)  # age 30 seeded with one vote
+        storage._set_node_prop(alice.id, ("age",), 40)
+        assert storage._node_counts[alice.id][("age",)] == {"30": 1}
+
+    def test_nested_path_creates_missing_levels(self, storage, alice):
+        storage._add_node(alice)
+        storage._set_node_prop(alice.id, ("address", "geo", "lat"), 18.5)
+        assert storage._nodes[alice.id].props["address"] == {"geo": {"lat": 18.5}}
+
+    def test_does_not_mutate_the_previous_props_objects(self, storage):
+        node = Node(name="A", label="P", props={"address": {"city": "Pune"}})
+        storage._add_node(node)
+        before = storage._nodes[node.id].props
+        before_inner = before["address"]
+        storage._set_node_prop(node.id, ("address", "zip"), "411001")
+        assert before_inner == {"city": "Pune"}  # copied along the path, not edited in place
+        assert storage._nodes[node.id].props["address"] == {"city": "Pune", "zip": "411001"}
+
+    def test_path_through_a_non_dict_raises_and_changes_nothing(self, storage, alice):
+        storage._add_node(alice)
+        before = dict(storage._nodes[alice.id].props)
+        with pytest.raises(TypeError):
+            storage._set_node_prop(alice.id, ("age", "x"), 1)
+        assert storage._nodes[alice.id].props == before
+        assert storage._node_pins[alice.id] == set()
+
+    def test_invalid_value_raises_and_does_not_pin(self, storage, alice):
+        from datetime import datetime
+
+        from pydantic import ValidationError
+
+        storage._add_node(alice)
+        before = dict(storage._nodes[alice.id].props)
+        with pytest.raises(ValidationError):
+            storage._set_node_prop(alice.id, ("when",), datetime(2026, 1, 1))
+        assert storage._nodes[alice.id].props == before
+        assert storage._node_pins[alice.id] == set()
+
+    def test_empty_path_raises(self, storage, alice):
+        storage._add_node(alice)
+        with pytest.raises(ValueError):
+            storage._set_node_prop(alice.id, (), 1)
+
+    def test_unknown_node_raises(self, storage):
+        with pytest.raises(NodeNotFoundError):
+            storage._set_node_prop(uuid4(), ("x",), 1)
+
+    def test_edge_set_is_pinned_and_visible_through_pred(self, pair):
+        storage, alice, bob = pair
+        key = (alice.id, "follows", bob.id)
+        storage._set_edge_prop(key, ("weight",), 7)
+        assert storage._pred[bob.id][alice.id]["follows"].props["weight"] == 7
+        assert ("weight",) in storage._edge_pins[key]
+        assert_storage_consistent(storage)
+
+    def test_unknown_edge_raises(self, pair):
+        storage, alice, bob = pair
+        with pytest.raises(EdgeNotFoundError):
+            storage._set_edge_prop((alice.id, "nope", bob.id), ("x",), 1)

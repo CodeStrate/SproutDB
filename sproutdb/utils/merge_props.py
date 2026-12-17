@@ -80,3 +80,24 @@ def merge_props(
                 current_props[key] = json.loads(winner_key)
 
     return current_props
+
+def set_prop_at(props: dict, path: PropPath, value: Any) -> dict:
+    if len(path) == 0:
+        raise ValueError(f"Props path is empty. Cannot set prop: {value}") from None
+
+    result_props = dict(props)
+    current = result_props
+
+    for key in path[:-1]:
+        child = current.get(key, {})
+        if not isinstance(child, dict):
+            raise TypeError(f"Path contains non-dict levels: {child} : {type(child)}") from None
+        child = dict(child) # copy level
+        current[key] = child # assign
+        current = child # go down the level
+
+    # assign value at the last level
+    current[path[-1]] = deepcopy(value)
+    return result_props
+
+
