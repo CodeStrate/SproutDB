@@ -40,9 +40,8 @@ class GraphTraversal:
 
         return traversed_path
 
-    def shortest_path(
-        self, start, end, weight_key=None, relation_type=None
-    ):  # dijkstra if weight, fall back to bfs otherwise
+    # dijkstra if weight, fall back to bfs otherwise
+    def shortest_path(self, start, end, weight_key=None, relation_type=None):
         if start not in self.index.store._nodes or end not in self.index.store._nodes:
             return []
 
@@ -90,16 +89,16 @@ class GraphTraversal:
                 # a multigraph with parallel edges of different weights isn't collapsed
                 # to one edge per neighbor
 
-                neighbor_edges = self.index.get_neighbors(current_node)  # dict[UUID, dict[str, Edge]]
+                # dict[UUID, dict[str, Edge]]
+                neighbor_edges = self.index.get_neighbors(current_node)
                 edge_candidates = (
                     (neighbor, edge)
                     for neighbor, edges_by_relation in neighbor_edges.items()
                     for edge in edges_by_relation.values()
                 )
             else:
-                neighbor_edges = self.index.get_neighbor_edges_by_relation_type(
-                    current_node, relation_type
-                )  # dict[UUID, Edge]
+                # dict[UUID, Edge]
+                neighbor_edges = self.index.get_neighbor_edges_by_relation_type(current_node, relation_type)
                 edge_candidates = neighbor_edges.items()
 
             for neighbor, edge in edge_candidates:

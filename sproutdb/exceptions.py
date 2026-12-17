@@ -37,10 +37,10 @@ class AmbiguousNodeNameError(SproutDBError):
         # create a small preview so performance doesn't slog on large Node numbers
         preview = ", ".join(str(n.id) for n in matches[:2])
         remaining = len(matches) - 2
-        suffix = f", and {remaining} more" if remaining > 0 else ""  # no suffix if only 2 matches
-        super().__init__(
-            f"{len(matches)} nodes named {name!r}: {preview}{suffix}"
-        )  # !r = includes '' using repr() so "'Alice'" instead of just "Alice"
+        # no suffix if only 2 matches
+        suffix = f", and {remaining} more" if remaining > 0 else ""
+        # !r includes quotes via repr(), so "'Alice'" instead of just "Alice"
+        super().__init__(f"{len(matches)} nodes named {name!r}: {preview}{suffix}")
 
 
 class DuplicateNodeError(SproutDBError, ValueError):
