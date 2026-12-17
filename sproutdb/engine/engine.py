@@ -1,9 +1,9 @@
 from uuid import uuid4, UUID
 import os
 
-from src.utils import SPROUTDB_DIR, NAMESPACE_FILE
-from src.graph import GraphStorage, GraphIndex, Node, Edge
-from src.traversal import GraphTraversal
+from sproutdb.utils import SPROUTDB_DIR, NAMESPACE_FILE
+from sproutdb.graph import GraphStorage, GraphIndex, Node, Edge
+from sproutdb.traversal import GraphTraversal
 from .node_ops import NodeOperations
 from .edge_ops import EdgeOperations
 

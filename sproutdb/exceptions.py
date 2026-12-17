@@ -1,5 +1,5 @@
 from uuid import UUID
-from src.graph.schemas import Node, EdgeKey
+from sproutdb.graph.schemas import Node, EdgeKey
 
 class SproutDBError(Exception):
     # KeyError.__str__ repr-quotes its message; keep plain text for every subclass.

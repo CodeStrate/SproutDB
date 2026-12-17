@@ -1,7 +1,7 @@
 from collections import deque
 import heapq
-from src.graph import GraphIndex
-from src.exceptions import NegativeWeightError
+from sproutdb.graph import GraphIndex
+from sproutdb.exceptions import NegativeWeightError
 
 
 class GraphTraversal:

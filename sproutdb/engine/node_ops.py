@@ -1,6 +1,6 @@
-from src.graph import GraphStorage, GraphIndex, Node
+from sproutdb.graph import GraphStorage, GraphIndex, Node
 from uuid import UUID
-from src.exceptions import NodeNotFoundError, AmbiguousNodeNameError
+from sproutdb.exceptions import NodeNotFoundError, AmbiguousNodeNameError
 
 class NodeOperations:
     def __init__(self, store: GraphStorage, index: GraphIndex):

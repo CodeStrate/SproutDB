@@ -2,7 +2,7 @@ from collections import defaultdict
 from uuid import UUID
 from .schemas import Node, Edge, EdgeKey
 from .storage import GraphStorage
-from src.exceptions import IndexOutOfSyncError
+from sproutdb.exceptions import IndexOutOfSyncError
 
 
 class GraphIndex:

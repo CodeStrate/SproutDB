@@ -1,8 +1,8 @@
 from collections import defaultdict
 from .schemas import Node, Edge, EdgeKey
 from uuid import UUID
-from src.utils import normalize_name
-from src.exceptions import EdgeNotFoundError, DuplicateNodeError, NodeNotFoundError
+from sproutdb.utils import normalize_name
+from sproutdb.exceptions import EdgeNotFoundError, DuplicateNodeError, NodeNotFoundError
 
 class GraphStorage:
     def __init__(self):
