@@ -183,6 +183,24 @@ class GraphStorage:
         ids = self._name_idx.get(normalize_name(name), [])
         return list(ids)
 
+    # export storage to snapshot: helper
+    def _export(
+        self,
+    ) -> tuple[list[tuple[Node, VoteCounts, set[PropPath]]], list[tuple[Edge, VoteCounts, set[PropPath]]]]:
+
+        node_record: list[tuple[Node, VoteCounts, set[PropPath]]] = []
+        for node_id, node in self._nodes.items():
+            node_record.append((node, self._node_counts[node_id], self._node_pins[node_id]))
+
+        edge_record: list[tuple[Edge, VoteCounts, set[PropPath]]] = []
+        for by_dst in self._succ.values():
+            for by_rel in by_dst.values():
+                for edge in by_rel.values():
+                    key: EdgeKey = (edge.src_id, edge.relation_type, edge.dst_id)
+                    edge_record.append((edge, self._edge_counts[key], self._edge_pins[key]))
+
+        return node_record, edge_record
+
     # restore from snapshot: already validated from read_snapshot
     def _restore(
         self,
