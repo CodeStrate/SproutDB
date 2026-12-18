@@ -1,6 +1,7 @@
 import os
 from uuid import UUID, uuid4
 
+
 def load_or_create_namespace(path: str) -> UUID:
     os.makedirs(path, exist_ok=True)
     NS_FILE = os.path.join(path, "namespace.uuid")
@@ -12,4 +13,3 @@ def load_or_create_namespace(path: str) -> UUID:
     except FileExistsError:
         with open(NS_FILE, "r", encoding="utf-8") as f:
             return UUID(f.read().strip())
-

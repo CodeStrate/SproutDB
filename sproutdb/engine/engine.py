@@ -18,7 +18,7 @@ class SproutDB:
         self.store = GraphStorage()
         self.index = GraphIndex(self.store)
         self._node_ops = NodeOperations(self.store, self.index)
-        self._edge_ops = EdgeOperations(self.store, self.index)
+        self._edge_ops = EdgeOperations(self.store, self.index, self._namespace)
         self._traversal = GraphTraversal(self.index)
 
     # -- node operations --

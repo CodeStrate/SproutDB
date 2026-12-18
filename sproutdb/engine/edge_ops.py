@@ -1,5 +1,5 @@
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid5
 
 from sproutdb.graph import Edge, GraphIndex, GraphStorage
 from sproutdb.utils import PropPath, as_prop_path
@@ -8,9 +8,10 @@ from ..exceptions import EdgeNotFoundError, NodeNotFoundError
 
 
 class EdgeOperations:
-    def __init__(self, store: GraphStorage, index: GraphIndex):
+    def __init__(self, store: GraphStorage, index: GraphIndex, namespace: UUID):
         self.store = store
         self.index = index
+        self.namespace = namespace
 
     def _require_endpoints(self, src_id: UUID, dst_id: UUID) -> None:
         # name the exact missing node instead of reporting a generic missing edge
@@ -21,7 +22,8 @@ class EdgeOperations:
 
     def add_edge(self, src_id: UUID, dst_id: UUID, relation_type: str, props: dict | None = None) -> Edge:
         self._require_endpoints(src_id, dst_id)
-        new_edge = Edge(src_id=src_id, dst_id=dst_id, relation_type=relation_type, props=props or {})
+        edge_ns = uuid5(self.namespace, f"{src_id}:{relation_type}:{dst_id}")
+        new_edge = Edge(id=edge_ns, src_id=src_id, dst_id=dst_id, relation_type=relation_type, props=props or {})
         return self.index.add_edge(new_edge)
 
     def get_edge(self, src_id: UUID, relation_type: str, dst_id: UUID) -> Edge:
