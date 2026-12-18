@@ -34,7 +34,11 @@ Props = Annotated[dict[StrictStr, StrictJson], Strict()]
 
 props_adapter = TypeAdapter(Props)
 
-DEFAULT_EDGE_NAMESPACE = uuid5(NAMESPACE_URL, "sproutdb")  # constant
+DEFAULT_EDGE_NAMESPACE = uuid5(NAMESPACE_URL, "sproutdb") # constant
+
+# small edge id helper
+def edge_id(namespace: UUID, src_id: UUID, relation_type: str, dst_id):
+    return uuid5(namespace, f"{src_id}:{relation_type}:{dst_id}")
 
 
 class Node(BaseModel):
@@ -62,7 +66,7 @@ class Edge(BaseModel):
     @model_validator(mode="after")
     def _set_id(self):
         if self.id is None:
-            self.id = uuid5(DEFAULT_EDGE_NAMESPACE, f"{self.src_id}:{self.relation_type}:{self.dst_id}")
+            self.id = edge_id(DEFAULT_EDGE_NAMESPACE, self.src_id, self.relation_type, self.dst_id)
         return self
 
 
