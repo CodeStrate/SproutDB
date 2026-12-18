@@ -1,5 +1,6 @@
 # Common Utilities used by Sprout
 
+
 def normalize_name(name: str) -> str:
     """
     Normalizes a name (Node, etc) to a strict lowercase with casefolding
