@@ -140,3 +140,20 @@ class TestEdgeProps:
         db, alice, bob = follows
         with pytest.raises(EdgeNotFoundError):
             db.set_edge_prop(alice.id, "blocks", bob.id, "x", 1)
+
+
+class TestSubgraphFacade:
+    def test_defaults_match_traversal(self, follows):
+        db, alice, bob = follows
+        sg = db.subgraph([bob.id])  # depth=1, direction="both", no cap
+        assert set(sg.nodes) == {alice.id, bob.id}
+        assert sg.to_triples() == ["Alice (Person) -[follows]-> Bob (Person)"]
+
+    def test_accepts_keyword_arguments(self, follows):
+        db, alice, bob = follows
+        sg = db.subgraph(seeds=[alice.id], depth=1, direction="out", max_nodes=5)
+        assert set(sg.nodes) == {alice.id, bob.id}
+
+    def test_unknown_seed_raises(self, db):
+        with pytest.raises(NodeNotFoundError):
+            db.subgraph([uuid4()])
