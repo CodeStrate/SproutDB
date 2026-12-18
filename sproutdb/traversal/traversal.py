@@ -1,42 +1,80 @@
 import heapq
 from collections import deque
+from typing import Literal
+from uuid import UUID
 
-from sproutdb.exceptions import NegativeWeightError
-from sproutdb.graph import GraphIndex
+from sproutdb.exceptions import NegativeWeightError, NodeNotFoundError
+from sproutdb.graph import Edge, GraphIndex, Node, SubGraph
 
 
 class GraphTraversal:
     def __init__(self, index: GraphIndex):
         self.index = index
 
-    def bfs(self, start, relation_type=None, node_label=None, max_depth=None):
-        if start not in self.index.store._nodes:
-            return []
+    # helper for neighbors / predecessors
+    def _next_nodes(self, node_id: UUID, relation_type: str | None, direction: str) -> list[UUID]:
+        next_nodes = []
+        if direction in ("out", "both"):
+            if relation_type is None:
+                next_nodes.extend(self.index.get_neighbors(node_id))
+            else:
+                next_nodes.extend(self.index.get_neighbors_by_relation_type(node_id, relation_type))
 
-        visited_set = set()
-        traversed_path: list[tuple] = []  # nodes + edges
+        if direction in ("in", "both"):
+            if relation_type is None:
+                next_nodes.extend(self.index.get_predecessors(node_id))
+            else:
+                next_nodes.extend(self.index.get_predecessors_by_relation_type(node_id, relation_type))
+        return next_nodes
+
+    # BFS walk helper for bfs and subgraph
+    def _walk_graph(
+        self,
+        starts: list[UUID],
+        max_depth: int | None,
+        max_nodes: int | None = None,
+        direction: str = "out",
+        relation_type: str | None = None,
+    ) -> dict[UUID, int]:
+
+        visited: dict[UUID, int] = {}
         q = deque()
-        visited_set.add(start)
-        q.append((start, 0))  # 0 is depth
+        for start in starts:
+            if start not in visited:
+                visited[start] = 0
+                q.append((start, 0))
 
         while q:
             current_node, depth = q.popleft()
+            if max_depth is not None and depth >= max_depth:
+                continue
+            for neighbor in self._next_nodes(current_node, relation_type, direction):
+                if neighbor in visited:
+                    continue
+                # early return if we reach max_nodes
+                if max_nodes is not None and len(visited) >= max_nodes:
+                    return visited
+
+                visited[neighbor] = depth + 1
+                q.append((neighbor, depth + 1))
+
+        return visited
+
+    def bfs(
+        self, start: UUID, relation_type: str | None = None, node_label: str | None = None, max_depth: int | None = None
+    ) -> list[tuple[UUID, int]]:
+        if start not in self.index.store._nodes:
+            return []
+
+        traversed_path: list[tuple[UUID, int]] = []
+
+        visited = self._walk_graph([start], max_depth, relation_type=relation_type)
+        for node_id, depth in visited.items():
             # Move the label filter in the end. traversing by label will break under this case Person -> Person -> Book,
             # if Person gets dropped Book label isn't reached
             # Better move is filter nodes by label as we append.
-            if node_label is None or self.index.get_node_label(current_node) == node_label:
-                traversed_path.append((current_node, depth))
-            if max_depth is not None and depth >= max_depth:
-                continue  # skips all nodes past depth but still computes nodes at max_depth by ignoring.
-            neighbors = (
-                self.index.get_neighbors(current_node)
-                if relation_type is None
-                else self.index.get_neighbors_by_relation_type(current_node, relation_type)
-            )
-            for neighbor in neighbors:
-                if neighbor not in visited_set:
-                    visited_set.add(neighbor)
-                    q.append((neighbor, depth + 1))
+            if node_label is None or self.index.get_node_label(node_id) == node_label:
+                traversed_path.append((node_id, depth))
 
         return traversed_path
 
@@ -113,6 +151,36 @@ class GraphTraversal:
                     heapq.heappush(heap, (new_dist, neighbor))
 
         return []
+
+    def subgraph(
+        self,
+        seeds: list[UUID],
+        depth: int = 1,
+        direction: Literal["out", "in", "both"] = "both",
+        max_nodes: int | None = None,
+    ) -> SubGraph:
+        if depth < 0:
+            raise ValueError(f"Depth cannot be less than 0, passed ({depth})")
+
+        if direction not in ["out", "in", "both"]:
+            raise ValueError(f"Unknown direction provided to subgraph: ({direction})")
+
+        if max_nodes is not None and max_nodes < 1:
+            raise ValueError(f"Max nodes cannot be 0 and less than 1, passed ({max_nodes})")
+
+        for seed in seeds:
+            if seed not in self.index.store._nodes:
+                raise NodeNotFoundError(node_id=seed)
+
+        visited = self._walk_graph(starts=seeds, max_depth=depth, max_nodes=max_nodes, direction=direction)
+        nodes: dict[UUID, Node] = {node_id: self.index.store._nodes[node_id] for node_id in visited}
+        edges: list[Edge] = []
+        for node_id in visited:
+            for dst_id, by_rel in self.index.get_neighbors(node_id).items():
+                if dst_id in visited:
+                    edges.extend(by_rel.values())  # values() -> Edge object
+
+        return SubGraph(nodes=nodes, edges=edges)
 
     @staticmethod
     def _reconstruct_path(parent, end):
