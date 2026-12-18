@@ -2,30 +2,72 @@ import os
 from typing import Any, Literal
 from uuid import UUID, uuid4
 
+from sproutdb.exceptions import DuplicateEdgeError, DuplicateNodeError, NodeNotFoundError, SnapshotError
 from sproutdb.graph import Edge, GraphIndex, GraphStorage, Node, SubGraph
+from sproutdb.persistence import EdgeRecord, NodeRecord, Snapshot, read_snapshot, write_snapshot
 from sproutdb.traversal import GraphTraversal
-from sproutdb.utils import NAMESPACE_FILE, SPROUTDB_DIR, PropPath
+from sproutdb.utils import PropPath, load_or_create_namespace
 
 from .edge_ops import EdgeOperations
 from .node_ops import NodeOperations
 
 
 class SproutDB:
-    def __init__(self):
-        self._generate_namespace_uuid()
+    def __init__(self, path: str | None = None):
+        self._path = path
+        self._namespace = uuid4() if path is None else load_or_create_namespace(path)
+        self._seq = 0 # last WAL record; 0 until WAL is added
         self.store = GraphStorage()
         self.index = GraphIndex(self.store)
         self._node_ops = NodeOperations(self.store, self.index)
-        self._edge_ops = EdgeOperations(self.store, self.index)
+        self._edge_ops = EdgeOperations(self.store, self.index, self._namespace)
         self._traversal = GraphTraversal(self.index)
+        if path is not None:
+            snapshot = read_snapshot(path)
+            if snapshot is not None:
+                self._load(snapshot)
 
-    def _generate_namespace_uuid(self):
-        os.makedirs(SPROUTDB_DIR, exist_ok=True)
+    # Peristence operations
+
+    # Load from a snapshot
+    def _load(self, snapshot: Snapshot) -> None:
+        file = os.path.join(self._path, "snapshot.json")
+        # instance don't have the same ns, its from a different instance, can't be loaded
+        if snapshot.namespace != self._namespace:
+            raise SnapshotError(path=file, reason=f"namespace {snapshot.namespace} doesn't match namespace.uuid {self._namespace}")
         try:
-            with open(NAMESPACE_FILE, "x", encoding="utf-8") as f:
-                f.write(str(uuid4()))
-        except FileExistsError:
-            pass
+            self.store._restore(
+                ((r.node, r.counts, r.pins) for r in snapshot.nodes),
+                ((r.edge, r.counts, r.pins) for r in snapshot.edges),
+            )
+        except (DuplicateNodeError, DuplicateEdgeError, NodeNotFoundError) as e:
+            raise SnapshotError(file, str(e)) from e
+        self.index.rebuild()
+        self._seq = snapshot.seq
+
+    # build a snapshot checkpoint
+    def checkpoint(self) -> None:
+        if self._path is None:
+            raise ValueError("this SproutDB instance is in-memory; open it with SproutDB(path=...) to persist.")
+        nodes, edges = self.store._export()
+        snapshot = Snapshot(
+            format="sproutdb-snapshot", version=1, namespace=self._namespace, seq=self._seq,
+            nodes=[NodeRecord(node=n, counts=c, pins=p) for n, c, p in nodes],
+            edges=[EdgeRecord(edge=e, counts=c, pins=p) for e, c, p in edges]
+        )
+        write_snapshot(self._path, snapshot)
+
+    # close connection
+    def close(self):
+        if self._path is not None:
+            self.checkpoint()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        if exc_type is None:
+            self.close()
 
     # -- node operations --
     def add_node(self, name: str, label: str, props: dict | None = None) -> Node:

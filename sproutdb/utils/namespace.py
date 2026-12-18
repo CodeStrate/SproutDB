@@ -1,14 +1,15 @@
-import functools
 import os
-from uuid import UUID
-
-from sproutdb.utils.constants import NAMESPACE_FILE
+from uuid import UUID, uuid4
 
 
-@functools.cache
-def get_ns_uuid():
-    if not os.path.exists(NAMESPACE_FILE):
-        raise RuntimeError("Namespace not initialized. Please initialize it first.")
-    with open(NAMESPACE_FILE, "r", encoding="utf-8") as f:
-        uuid = f.read()
-        return UUID(uuid)
+def load_or_create_namespace(path: str) -> UUID:
+    os.makedirs(path, exist_ok=True)
+    NS_FILE = os.path.join(path, "namespace.uuid")
+    try:
+        with open(NS_FILE, "x", encoding="utf-8") as f:
+            namespace = uuid4()
+            f.write(str(namespace))
+            return namespace
+    except FileExistsError:
+        with open(NS_FILE, "r", encoding="utf-8") as f:
+            return UUID(f.read().strip())

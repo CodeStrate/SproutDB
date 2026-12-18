@@ -94,3 +94,20 @@ class GraphIndex:
             neighbor_edges[neighbor] = self.get_edge(edge_key)
 
         return neighbor_edges
+
+    # Rebuild Index from restored snapshot
+    def rebuild(self) -> None:
+        # reset all indexes
+        self.relation_index = defaultdict(lambda: defaultdict(list))
+        self.label_to_node_index = defaultdict(list)
+        self.node_to_label_index = {}
+
+        # rebuild each index
+        for node in self.store._nodes.values():
+            self.node_to_label_index[node.id] = node.label
+            self.label_to_node_index[node.label].append(node.id)
+
+        for src, by_dst in self.store._succ.items():
+            for dst, by_rel in by_dst.items():
+                for relation_type in by_rel:
+                    self.relation_index[relation_type][src].append(dst)

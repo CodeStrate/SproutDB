@@ -49,6 +49,14 @@ class DuplicateNodeError(SproutDBError, ValueError):
         super().__init__(f"Node with id={node_id} already exists.")
 
 
+class DuplicateEdgeError(SproutDBError, ValueError):
+    def __init__(self, src_id: UUID | None, relation_type: str | None, dst_id: UUID | None):
+        self.src_id = src_id
+        self.dst_id = dst_id
+        self.relation_type = relation_type
+        super().__init__(f"Edge ({src_id} -> {relation_type} -> {dst_id}) already exists.")
+
+
 class NegativeWeightError(SproutDBError, ValueError):
     def __init__(self, src_id: UUID, dst_id: UUID, weight: float):
         self.src_id = src_id
@@ -63,3 +71,16 @@ class IndexOutOfSyncError(SproutDBError, RuntimeError):
     def __init__(self, key: EdgeKey):
         self.key = key
         super().__init__(f"Relation Index out of sync with storage for {key}.")
+
+
+class SnapshotError(SproutDBError):
+    def __init__(self, path: str, reason: str | None = None):
+        self.path = path
+        self.reason = reason
+        super().__init__(f"There was an issue with the snapshot at {path}: {reason}")
+
+
+class StorageNotEmptyError(SproutDBError, RuntimeError):
+    def __init__(self, count: int | None = None):
+        self.count = count
+        super().__init__(f"Snapshot cannot be restored. Storage is not empty: {count} Nodes in storage.")
