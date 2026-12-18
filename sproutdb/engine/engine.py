@@ -1,8 +1,8 @@
 import os
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID, uuid4
 
-from sproutdb.graph import Edge, GraphIndex, GraphStorage, Node
+from sproutdb.graph import Edge, GraphIndex, GraphStorage, Node, SubGraph
 from sproutdb.traversal import GraphTraversal
 from sproutdb.utils import NAMESPACE_FILE, SPROUTDB_DIR, PropPath
 
@@ -86,10 +86,19 @@ class SproutDB:
     # -- traversal --
     def bfs(
         self, start: UUID, relation_type: str | None = None, node_label: str | None = None, max_depth: int | None = None
-    ) -> list[tuple]:
+    ) -> list[tuple[UUID, int]]:
         return self._traversal.bfs(start, relation_type, node_label, max_depth)
 
     def shortest_path(
         self, start: UUID, end: UUID, weight_key: str | None = None, relation_type: str | None = None
     ) -> list[UUID]:
         return self._traversal.shortest_path(start, end, weight_key, relation_type)
+
+    def subgraph(
+        self,
+        seeds: list[UUID],
+        depth: int = 1,
+        direction: Literal["in", "out", "both"] = "both",
+        max_nodes: int | None = None,
+    ) -> SubGraph:
+        return self._traversal.subgraph(seeds=seeds, depth=depth, direction=direction, max_nodes=max_nodes)

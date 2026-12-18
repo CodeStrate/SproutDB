@@ -66,3 +66,28 @@ class Edge(BaseModel):
 
 
 EdgeKey = tuple[UUID, str, UUID]  # src , rel type , dst
+
+
+class SubGraph(BaseModel):
+    nodes: dict[UUID, Node] = Field(default_factory=dict)
+    edges: list[Edge] = Field(default_factory=list)
+
+    # turn a subgraph into plain text lines, to be read by LLMs
+    def to_triples(self) -> list[str]:
+        lines = []
+        seen = set()
+
+        for edge in self.edges:
+            src = self.nodes[edge.src_id]
+            dst = self.nodes[edge.dst_id]
+            line = f"{src.name} ({src.label}) -[{edge.relation_type}]-> {dst.name} ({dst.label})"
+            lines.append(line)
+            seen.add(edge.src_id)
+            seen.add(edge.dst_id)
+
+        # gather nodes with no edges seen in lines
+        for id, node in self.nodes.items():
+            if id not in seen:
+                lines.append(f"{node.name} ({node.label})")
+
+        return lines
