@@ -1,2 +1,166 @@
-# SproutDB: Your Local GraphDB
-README WIP
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.png" />
+    <img src="assets/logo.png" alt="SproutDB" width="360" />
+  </picture>
+
+  <br /><br />
+
+  <img src="assets/banner.png" alt="An embedded graph database engine that grows inside your app." width="960" />
+
+  <p>SproutDB is a small, embedded property graph for Python,<br />built for knowledge graphs and GraphRAG.</p>
+
+  <p><a href="#install"><b>Install</b></a> · <a href="#quickstart"><b>Quickstart</b></a></p>
+</div>
+
+---
+
+The usual graph option for GraphRAG, Neo4j, is a server to run and a query language to learn, and Kùzu, the embedded database that inspired this project, was archived in October 2025. SproutDB aims to be as easy to pick up as SQLite or ChromaDB: `pip install`, import it, and keep the database in a folder. It merges the repeated, slightly different mentions an LLM extracts into single nodes, and returns any node's neighborhood as plain text ready for a prompt. It's pure Python, with Pydantic as its only dependency (as of v0.1, subject to change).
+
+## Install
+
+```bash
+pip install sproutdb
+```
+
+Requires Python 3.11+.
+
+## Quickstart
+
+```python
+from sproutdb import SproutDB
+
+with SproutDB(path="my_kg") as db:
+    acme = db.merge_node("Acme Corp", "Org", {"industry": "manufacturing", "chunk_ids": [1]})
+    alice = db.merge_node("Alice", "Person", {"chunk_ids": [1]})
+    db.add_edge(alice.id, acme.id, "ceo_of", {"chunk_ids": [1]})
+
+    # chunk 7 mentions the same company again
+    db.merge_node("acme corp ", "Org", {"chunk_ids": [7]})
+
+# later, or in another process
+db = SproutDB(path="my_kg")
+org = db.find_node("ACME CORP")
+print(org.props)
+# {'industry': 'manufacturing', 'chunk_ids': [1, 7]}
+
+print("\n".join(db.subgraph([org.id]).to_triples()))
+# Alice (Person) -[ceo_of]-> Acme Corp (Org)
+```
+
+## Nodes and edges
+
+```python
+from sproutdb import SproutDB
+
+db = SproutDB()  # in-memory: nothing is written to disk
+
+alice = db.add_node("Alice", "Person", {"age": 30})
+acme = db.add_node("Acme", "Company")
+db.add_edge(alice.id, acme.id, "works_at", {"since": 2021})
+
+db.get_node(alice.id).name            # 'Alice'
+db.find_nodes("alice")                # case- and whitespace-insensitive
+db.get_edge(alice.id, "works_at", acme.id).props   # {'since': 2021}
+```
+
+Nodes are identified by UUID, so two people named Alice stay two nodes. Edges are identified by source, relation and destination, so two nodes can share several relations. Props must be JSON-compatible; dates, sets and other types are rejected when added.
+
+## Merging repeated mentions
+
+`merge_node(name, label, props)` finds a node by name and label, ignoring case and extra spaces, creating it if needed. Props are merged by type: lists gain new items, dicts merge key by key, and any other value goes to a majority vote, with ties keeping the current value. Re-adding an existing edge merges its props the same way.
+
+```python
+from sproutdb import SproutDB
+
+db = SproutDB()
+db.merge_node("Acme Corp", "Org", {"founded": 2015, "chunk_ids": [1]})
+db.merge_node("acme corp", "Org", {"founded": 2016, "chunk_ids": [4]})   # 1 vs 1: tie keeps 2015
+node = db.merge_node("Acme Corp", "Org", {"founded": 2015, "chunk_ids": [9]})
+
+print(node.props)
+# {'founded': 2015, 'chunk_ids': [1, 4, 9]}
+```
+
+Use lists for things that accumulate, like source chunk ids, and plain values for facts with one right answer. `update_node_props` and `update_edge_props` follow the same rules. To correct a value by hand, `set_node_prop` and `set_edge_prop` replace it and pin it against later merges.
+
+```python
+from sproutdb import SproutDB
+
+db = SproutDB()
+node = db.merge_node("Acme Corp", "Org", {"founded": 2016})
+db.set_node_prop(node.id, "founded", 2015)               # pinned
+db.set_node_prop(node.id, ("address", "city"), "SF")     # nested path
+
+for _ in range(5):
+    db.update_node_props(node.id, {"founded": 2016})     # outvoted, but pinned
+
+print(db.get_node(node.id).props)
+# {'founded': 2015, 'address': {'city': 'SF'}}
+```
+
+Labels must match exactly, so Mercury the planet and Mercury the element stay separate.
+
+## Retrieval
+
+```python
+from sproutdb import SproutDB
+
+db = SproutDB()
+acme = db.add_node("Acme Corp", "Org")
+alice = db.add_node("Alice", "Person")
+widget = db.add_node("Widget X", "Product")
+db.add_edge(alice.id, acme.id, "ceo_of")
+db.add_edge(acme.id, widget.id, "makes")
+
+sg = db.subgraph([acme.id], depth=1, direction="both", max_nodes=50)
+print("\n".join(sg.to_triples()))
+# Acme Corp (Org) -[makes]-> Widget X (Product)
+# Alice (Person) -[ceo_of]-> Acme Corp (Org)
+```
+
+`subgraph` walks `depth` hops from one or more nodes, along outgoing edges, incoming edges, or both. The walk is breadth-first, so `max_nodes` keeps the closest nodes, and the starting nodes are always kept. `to_triples()` prints one line per edge, plus a line for any node with no edges, so starting nodes never drop out of the prompt. `bfs` and `shortest_path` (Dijkstra with a `weight_key`) are also available.
+
+## Persistence
+
+```python
+from sproutdb import SproutDB
+
+db = SproutDB()                 # in-memory only
+db = SproutDB(path="my_kg")     # opens my_kg/, loading its snapshot if there is one
+db.checkpoint()                 # writes my_kg/snapshot.json
+db.close()                      # checkpoints
+
+with SproutDB(path="my_kg") as db:
+    ...                         # saved when the block exits cleanly
+```
+
+Paths can be strings or `pathlib.Path`, are resolved once when the database opens, and `~` expands to your home directory. Saves are atomic, so a crash mid-save keeps the previous snapshot. A `with` block only saves on a clean exit, so a failed ingest can be rerun without counting chunks twice. With 50k nodes and 100k edges, a checkpoint takes about 0.6s and opening about 1.2s.
+
+## Errors
+
+All exceptions subclass `sproutdb.SproutDBError`:
+
+- `NodeNotFoundError`, `EdgeNotFoundError`: no such node or edge (also `KeyError`).
+- `AmbiguousNodeNameError`: a name matched several nodes; `.matches` lists them.
+- `NegativeWeightError`: `shortest_path` hit a negative weight (also `ValueError`).
+- `SnapshotError`: the snapshot is damaged, from another database, or an unsupported version.
+
+## Limitations
+
+- No write-ahead log yet: changes after the last `checkpoint()` are lost on a crash.
+- One writer per directory; there's no lock.
+- No deletion through `SproutDB` yet.
+- The whole graph lives in memory.
+
+## Development
+
+```bash
+uv sync
+uv run pytest
+uv run ruff check . && uv run ruff format .
+```
+
+## License
+
+MIT

@@ -1,12 +1,29 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
 [project]
 name = "sproutdb"
 version = "0.1.0"
-description = "Add your description here"
+description = "SproutDB is a tiny embedded property graph library for knowledge graphs and GraphRAG, with majority-vote property merging and snapshot persistence."
 readme = "README.md"
 requires-python = ">=3.11"
-dependencies = [
-    "pydantic>=2.13.4",
+license = "MIT"
+license-file = ["LICENSE"]
+authors = [{name="CodeStrate"}]
+keywords = ["graph", "graph-database", "graphdb", "graphrag", "knowledge-graph", "rag", "graph-db"]
+classifiers = [
+    "Development Status :: 3 - Alpha", # still in early builds so things might change
+    "Intended Audience :: Developers",
+    "Topic :: Database",
+    "Operating System :: OS Independent"
 ]
+dependencies = [
+    "pydantic>=2.9",
+]
+
+[project.urls]
+Repository = "https://github.com/CodeStrate/SproutDB"
 
 [dependency-groups]
 dev = [
