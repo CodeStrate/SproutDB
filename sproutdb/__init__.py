@@ -5,6 +5,7 @@ from .exceptions import (
     EdgeNotFoundError,
     NegativeWeightError,
     NodeNotFoundError,
+    SnapshotError,
     SproutDBError,
 )
 from .graph import Edge, Node

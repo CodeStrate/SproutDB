@@ -63,3 +63,9 @@ class IndexOutOfSyncError(SproutDBError, RuntimeError):
     def __init__(self, key: EdgeKey):
         self.key = key
         super().__init__(f"Relation Index out of sync with storage for {key}.")
+
+class SnapshotError(SproutDBError):
+    def __init__(self, path: str, reason: str | None = None):
+        self.path = path
+        self.reason = reason
+        super().__init__(f"There was an issue with the snapshot at {path}: {reason}")

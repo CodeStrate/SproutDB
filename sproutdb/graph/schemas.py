@@ -1,5 +1,5 @@
 from typing import Annotated
-from uuid import UUID, uuid4, uuid5, NAMESPACE_URL
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 from pydantic import (
     AllowInfNan,
