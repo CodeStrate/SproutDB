@@ -1,8 +1,6 @@
 <div align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.png" />
-    <img src="assets/logo.png" alt="SproutDB" width="360" />
-  </picture>
+  <img src="assets/logo.png#gh-light-mode-only" alt="SproutDB" width="360" />
+  <img src="assets/logo-dark.png#gh-dark-mode-only" alt="SproutDB" width="360" />
 
   <br /><br />
 
