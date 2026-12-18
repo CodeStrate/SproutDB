@@ -10,12 +10,13 @@ from .schemas import Snapshot
 # helper for durable renames
 def _fsync_dir(path: str) -> None:
     if os.name == "nt":
-        return        # Windows can't open a directory for fsync
+        return  # Windows can't open a directory for fsync
     fd = os.open(path, os.O_RDONLY)
     try:
         os.fsync(fd)
     finally:
         os.close(fd)
+
 
 def write_snapshot(path: str, snapshot: Snapshot) -> None:
     final = os.path.join(path, "snapshot.json")
@@ -32,6 +33,7 @@ def write_snapshot(path: str, snapshot: Snapshot) -> None:
         raise
     _fsync_dir(path)
 
+
 def read_snapshot(path) -> Snapshot | None:
     final = os.path.join(path, "snapshot.json")
     if not os.path.exists(final):
@@ -46,6 +48,3 @@ def read_snapshot(path) -> Snapshot | None:
         first = ve.errors()[0]
         where = "->".join(str(part) for part in first["loc"]) or "file"
         raise SnapshotError(final, f"{where}: {first['msg']}") from ve
-
-
-

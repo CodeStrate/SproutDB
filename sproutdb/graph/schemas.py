@@ -34,7 +34,8 @@ Props = Annotated[dict[StrictStr, StrictJson], Strict()]
 
 props_adapter = TypeAdapter(Props)
 
-DEFAULT_EDGE_NAMESPACE = uuid5(NAMESPACE_URL, "sproutdb") # constant
+DEFAULT_EDGE_NAMESPACE = uuid5(NAMESPACE_URL, "sproutdb")  # constant
+
 
 # small edge id helper
 def edge_id(namespace: UUID, src_id: UUID, relation_type: str, dst_id):

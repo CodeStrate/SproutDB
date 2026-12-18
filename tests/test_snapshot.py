@@ -4,10 +4,10 @@ import os
 import pytest
 from pydantic import ValidationError
 
-import sproutdb.engine.persistence.snapshot as snapshot_module
+import sproutdb.persistence.snapshot as snapshot_module
 from sproutdb import SnapshotError, SproutDB, SproutDBError
-from sproutdb.engine.persistence.schemas import EdgeRecord, NodeRecord, Snapshot
-from sproutdb.engine.persistence.snapshot import read_snapshot, write_snapshot
+from sproutdb.persistence.schemas import EdgeRecord, NodeRecord, Snapshot
+from sproutdb.persistence.snapshot import read_snapshot, write_snapshot
 
 
 def build_snapshot(db: SproutDB) -> Snapshot:

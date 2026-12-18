@@ -1,8 +1,14 @@
 from collections import defaultdict
-from typing import Any
+from typing import Any, Iterable
 from uuid import UUID
 
-from sproutdb.exceptions import DuplicateNodeError, EdgeNotFoundError, NodeNotFoundError
+from sproutdb.exceptions import (
+    DuplicateEdgeError,
+    DuplicateNodeError,
+    EdgeNotFoundError,
+    NodeNotFoundError,
+    StorageNotEmptyError,
+)
 from sproutdb.utils import PropPath, VoteCounts, merge_props, normalize_name, set_prop_at
 
 from .schemas import Edge, EdgeKey, Node, props_adapter
@@ -75,6 +81,13 @@ class GraphStorage:
 
     def _predecessors(self, node_id: UUID) -> dict[UUID, dict[str, Edge]]:
         return self._pred.get(node_id, {})
+
+    def _require_endpoints(self, src_id: UUID, dst_id: UUID) -> None:
+        # name the exact missing node instead of reporting a generic missing edge
+        if src_id not in self._nodes:
+            raise NodeNotFoundError(node_id=src_id)
+        if dst_id not in self._nodes:
+            raise NodeNotFoundError(node_id=dst_id)
 
     def _find_node(self, node_id: UUID) -> Node:
         node = self._nodes.get(node_id)
@@ -169,3 +182,32 @@ class GraphStorage:
     def _ids_for_name(self, name: str) -> list[UUID]:
         ids = self._name_idx.get(normalize_name(name), [])
         return list(ids)
+
+    # restore from snapshot: already validated from read_snapshot
+    def _restore(
+        self,
+        nodes: Iterable[tuple[Node, VoteCounts, set[PropPath]]],
+        edges: Iterable[tuple[Edge, VoteCounts, set[PropPath]]],
+    ) -> None:
+        if self._nodes != {}:
+            raise StorageNotEmptyError(count=len(self._nodes))
+
+        for node, node_counts, node_pins in nodes:
+            if node.id in self._nodes:
+                raise DuplicateNodeError(node.id)
+            self._nodes[node.id] = node
+            self._name_idx[normalize_name(node.name)].append(node.id)
+            self._succ[node.id]
+            self._pred[node.id]
+            self._node_counts[node.id] = node_counts
+            self._node_pins[node.id] = node_pins
+
+        for edge, edge_counts, edge_pins in edges:
+            key: EdgeKey = (edge.src_id, edge.relation_type, edge.dst_id)
+            self._require_endpoints(edge.src_id, edge.dst_id)
+            if edge.relation_type in self._succ[edge.src_id][edge.dst_id]:
+                raise DuplicateEdgeError(src_id=edge.src_id, relation_type=edge.relation_type, dst_id=edge.dst_id)
+            self._succ[edge.src_id][edge.dst_id][edge.relation_type] = edge
+            self._pred[edge.dst_id][edge.src_id][edge.relation_type] = edge
+            self._edge_counts[key] = edge_counts
+            self._edge_pins[key] = edge_pins
