@@ -1,5 +1,5 @@
 from typing import Annotated
-from uuid import UUID, uuid4, uuid5
+from uuid import UUID, uuid4, uuid5, NAMESPACE_URL
 
 from pydantic import (
     AllowInfNan,
@@ -15,7 +15,7 @@ from pydantic import (
 )
 from typing_extensions import TypeAliasType
 
-from sproutdb.utils import get_ns_uuid, normalize_name
+from sproutdb.utils import normalize_name
 
 # props validation
 StrictJson = TypeAliasType(
@@ -60,8 +60,8 @@ class Edge(BaseModel):
     @model_validator(mode="after")
     def _set_id(self):
         if self.id is None:
-            sproutdb_ns = get_ns_uuid()
-            self.id = uuid5(sproutdb_ns, f"{self.src_id}:{self.relation_type}:{self.dst_id}")
+            DEFAULT_EDGE_NAMESPACE = uuid5(NAMESPACE_URL, "sproutdb") # constant
+            self.id = uuid5(DEFAULT_EDGE_NAMESPACE, f"{self.src_id}:{self.relation_type}:{self.dst_id}")
         return self
 
 

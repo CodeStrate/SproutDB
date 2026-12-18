@@ -1,31 +1,25 @@
-import os
 from typing import Any, Literal
 from uuid import UUID, uuid4
 
 from sproutdb.graph import Edge, GraphIndex, GraphStorage, Node, SubGraph
 from sproutdb.traversal import GraphTraversal
-from sproutdb.utils import NAMESPACE_FILE, SPROUTDB_DIR, PropPath
+from sproutdb.utils import PropPath, load_or_create_namespace
 
 from .edge_ops import EdgeOperations
 from .node_ops import NodeOperations
 
 
 class SproutDB:
-    def __init__(self):
-        self._generate_namespace_uuid()
+    def __init__(self, path: str | None = None):
+        if path is None:
+            self._namespace = uuid4()
+        else:
+            self._namespace = load_or_create_namespace(path)
         self.store = GraphStorage()
         self.index = GraphIndex(self.store)
         self._node_ops = NodeOperations(self.store, self.index)
         self._edge_ops = EdgeOperations(self.store, self.index)
         self._traversal = GraphTraversal(self.index)
-
-    def _generate_namespace_uuid(self):
-        os.makedirs(SPROUTDB_DIR, exist_ok=True)
-        try:
-            with open(NAMESPACE_FILE, "x", encoding="utf-8") as f:
-                f.write(str(uuid4()))
-        except FileExistsError:
-            pass
 
     # -- node operations --
     def add_node(self, name: str, label: str, props: dict | None = None) -> Node:
