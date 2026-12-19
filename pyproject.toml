@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "sproutdb"
-version = "0.1.0"
+version = "0.1.0.post1"
 description = "SproutDB is a tiny embedded property graph library for knowledge graphs and GraphRAG, with majority-vote property merging and snapshot persistence."
 dynamic = ["readme"]
 requires-python = ">=3.11"
