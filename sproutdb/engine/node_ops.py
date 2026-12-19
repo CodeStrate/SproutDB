@@ -66,3 +66,6 @@ class NodeOperations:
     def set_node_prop(self, node_id: UUID, path: str | PropPath, value: Any) -> Node:
         self.store._set_node_prop(node_id, as_prop_path(path), value)
         return self.store._find_node(node_id)
+
+    def remove_node(self, node_id: UUID) -> None:
+        self.index.remove_node(node_id)

@@ -148,7 +148,6 @@ All exceptions subclass `sproutdb.SproutDBError`:
 
 - No write-ahead log yet: changes after the last `checkpoint()` are lost on a crash.
 - One writer per directory; there's no lock.
-- No deletion through `SproutDB` yet.
 - The whole graph lives in memory.
 
 ## Development

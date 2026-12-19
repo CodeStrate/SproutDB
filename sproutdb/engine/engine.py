@@ -105,6 +105,9 @@ class SproutDB:
     def set_node_prop(self, node_id: UUID, path: str | PropPath, value: Any) -> Node:
         return self._node_ops.set_node_prop(node_id, path, value)
 
+    def remove_node(self, node_id: UUID) -> None:
+        self._node_ops.remove_node(node_id)
+
     # -- edge operations --
     def add_edge(self, src_id: UUID, dst_id: UUID, relation_type: str, props: dict | None = None) -> Edge:
         return self._edge_ops.add_edge(src_id, dst_id, relation_type, props)
@@ -121,6 +124,12 @@ class SproutDB:
     def get_neighbor_edges_by_relation_type(self, node_id: UUID, relation_type: str) -> dict[UUID, Edge]:
         return self._edge_ops.get_neighbor_edges_by_relation_type(node_id, relation_type)
 
+    def get_predecessors(self, node_id: UUID) -> dict[UUID, dict[str, Edge]]:
+        return self._edge_ops.get_predecessors(node_id)
+
+    def get_predecessors_by_relation_type(self, node_id: UUID, relation_type: str) -> list[UUID]:
+        return self._edge_ops.get_predecessors_by_relation_type(node_id, relation_type)
+
     def get_edges_by_relation_type(self, relation_type: str) -> list[Edge]:
         return self._edge_ops.get_edges_by_relation_type(relation_type)
 
@@ -129,6 +138,9 @@ class SproutDB:
 
     def set_edge_prop(self, src_id: UUID, relation_type: str, dst_id: UUID, path: str | PropPath, value: Any) -> Edge:
         return self._edge_ops.set_edge_prop(src_id, relation_type, dst_id, path, value)
+
+    def remove_edge(self, src_id: UUID, relation_type: str, dst_id: UUID) -> None:
+        self._edge_ops.remove_edge(src_id, relation_type, dst_id)
 
     # -- traversal --
     def bfs(
