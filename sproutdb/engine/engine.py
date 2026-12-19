@@ -14,7 +14,8 @@ from .node_ops import NodeOperations
 
 class SproutDB:
     def __init__(self, path: str | os.PathLike | None = None):
-        self._path = None if path is None else os.path.abspath(os.path.expanduser(path)) # expands ~ to user dir (/User/username/path)
+        # expands ~ to user dir (/User/username/path)
+        self._path = None if path is None else os.path.abspath(os.path.expanduser(path))
         self._namespace = uuid4() if path is None else load_or_create_namespace(self._path)
         self._seq = 0  # last WAL record; 0 until WAL is added
         self.store = GraphStorage()

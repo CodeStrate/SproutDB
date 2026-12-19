@@ -37,6 +37,8 @@ pythonpath = ["."]
 
 [tool.ruff]
 line-length = 120
+# README examples are hand-aligned; keep the formatter out of markdown
+extend-exclude = ["*.md"]
 
 [tool.ruff.lint]
 # pycodestyle, pyflakes, import sorting, bugbear (likely bugs)
