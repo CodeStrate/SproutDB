@@ -1,10 +1,10 @@
 <div align="center">
-  <img src="assets/logo.png#gh-light-mode-only" alt="SproutDB" width="360" />
-  <img src="assets/logo-dark.png#gh-dark-mode-only" alt="SproutDB" width="360" />
+  <img src="https://raw.githubusercontent.com/CodeStrate/SproutDB/main/assets/logo.png#gh-light-mode-only" alt="SproutDB" width="360" />
+  <img src="https://raw.githubusercontent.com/CodeStrate/SproutDB/main/assets/logo-dark.png#gh-dark-mode-only" alt="SproutDB" width="360" />
 
   <br /><br />
 
-  <img src="assets/banner.png" alt="An embedded graph database engine that grows inside your app." width="960" />
+  <img src="https://raw.githubusercontent.com/CodeStrate/SproutDB/main/assets/banner.png" alt="An embedded graph database engine that grows inside your app." width="960" />
 
   <p>SproutDB is a small, embedded property graph for Python,<br />built for knowledge graphs and GraphRAG.</p>
 

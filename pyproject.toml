@@ -1,12 +1,12 @@
 [build-system]
-requires = ["hatchling>=1.27"]
+requires = ["hatchling>=1.27", "hatch-fancy-pypi-readme>=25.1"]
 build-backend = "hatchling.build"
 
 [project]
 name = "sproutdb"
 version = "0.1.0"
 description = "SproutDB is a tiny embedded property graph library for knowledge graphs and GraphRAG, with majority-vote property merging and snapshot persistence."
-readme = "README.md"
+dynamic = ["readme"]
 requires-python = ">=3.11"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -52,3 +52,15 @@ ignore = ["E501"]
 
 [tool.hatch.build.targets.sdist]
 include = ["sproutdb", "tests", "README.md", "LICENSE"]
+
+# PyPI ignores GitHub's #gh-*-mode-only fragments and would show both logos,
+# so the uploaded description drops the dark-mode one (build-time only)
+[tool.hatch.metadata.hooks.fancy-pypi-readme]
+content-type = "text/markdown"
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.fragments]]
+path = "README.md"
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+pattern = '.*#gh-dark-mode-only.*\n'
+replacement = ""
