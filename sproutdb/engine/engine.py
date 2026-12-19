@@ -13,17 +13,17 @@ from .node_ops import NodeOperations
 
 
 class SproutDB:
-    def __init__(self, path: str | None = None):
-        self._path = path
-        self._namespace = uuid4() if path is None else load_or_create_namespace(path)
-        self._seq = 0 # last WAL record; 0 until WAL is added
+    def __init__(self, path: str | os.PathLike | None = None):
+        self._path = None if path is None else os.path.abspath(os.path.expanduser(path)) # expands ~ to user dir (/User/username/path)
+        self._namespace = uuid4() if path is None else load_or_create_namespace(self._path)
+        self._seq = 0  # last WAL record; 0 until WAL is added
         self.store = GraphStorage()
         self.index = GraphIndex(self.store)
         self._node_ops = NodeOperations(self.store, self.index)
         self._edge_ops = EdgeOperations(self.store, self.index, self._namespace)
         self._traversal = GraphTraversal(self.index)
         if path is not None:
-            snapshot = read_snapshot(path)
+            snapshot = read_snapshot(self._path)
             if snapshot is not None:
                 self._load(snapshot)
 
@@ -34,7 +34,9 @@ class SproutDB:
         file = os.path.join(self._path, "snapshot.json")
         # instance don't have the same ns, its from a different instance, can't be loaded
         if snapshot.namespace != self._namespace:
-            raise SnapshotError(path=file, reason=f"namespace {snapshot.namespace} doesn't match namespace.uuid {self._namespace}")
+            raise SnapshotError(
+                path=file, reason=f"namespace {snapshot.namespace} doesn't match namespace.uuid {self._namespace}"
+            )
         try:
             self.store._restore(
                 ((r.node, r.counts, r.pins) for r in snapshot.nodes),
@@ -51,9 +53,12 @@ class SproutDB:
             raise ValueError("this SproutDB instance is in-memory; open it with SproutDB(path=...) to persist.")
         nodes, edges = self.store._export()
         snapshot = Snapshot(
-            format="sproutdb-snapshot", version=1, namespace=self._namespace, seq=self._seq,
+            format="sproutdb-snapshot",
+            version=1,
+            namespace=self._namespace,
+            seq=self._seq,
             nodes=[NodeRecord(node=n, counts=c, pins=p) for n, c, p in nodes],
-            edges=[EdgeRecord(edge=e, counts=c, pins=p) for e, c, p in edges]
+            edges=[EdgeRecord(edge=e, counts=c, pins=p) for e, c, p in edges],
         )
         write_snapshot(self._path, snapshot)
 
