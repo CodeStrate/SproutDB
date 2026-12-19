@@ -9,7 +9,7 @@ description = "SproutDB is a tiny embedded property graph library for knowledge 
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
-license-file = ["LICENSE"]
+license-files = ["LICENSE"]
 authors = [{name="CodeStrate"}]
 keywords = ["graph", "graph-database", "graphdb", "graphrag", "knowledge-graph", "rag", "graph-db"]
 classifiers = [
@@ -47,3 +47,6 @@ ignore = ["E501"]
 [tool.ruff.lint.per-file-ignores]
 # package __init__ files re-export the public API, so "unused" imports are intentional
 "**/__init__.py" = ["F401"]
+
+[tool.hatch.build.targets.sdist]
+include = ["sproutdb", "tests", "README.md", "LICENSE"]
