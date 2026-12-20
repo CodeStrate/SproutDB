@@ -246,3 +246,80 @@ class TestWalkRelationFilterIncoming:
         edge(blocker, a, "blocks")
         visited = trav._walk_graph([a.id], max_depth=1, direction="in", relation_type="follows")
         assert set(visited) == {a.id, follower.id}
+
+
+class TestRelationFilter:
+    @pytest.fixture
+    def org(self, graph):
+        """alice -works_at-> acme, alice -follows-> bob, bob -works_at-> acme, acme -owns-> widget."""
+        index, trav, node, edge = graph
+        alice, bob, acme, widget = node("Alice"), node("Bob"), node("Acme", "Org"), node("Widget", "Product")
+        edge(alice, acme, "works_at")
+        edge(alice, bob, "follows")
+        edge(bob, acme, "works_at")
+        edge(acme, widget, "owns")
+        return trav, alice, bob, acme, widget
+
+    def test_walk_follows_only_the_given_relation(self, org):
+        trav, alice, bob, acme, widget = org
+        sg = trav.subgraph([alice.id], depth=2, direction="out", relation_type="works_at")
+        assert ids(sg) == {alice.id, acme.id}  # follows -> bob and owns -> widget are not walked
+
+    def test_edges_are_only_the_given_relation(self, org):
+        """Bob is reached through works_at, but alice -follows-> bob must not come back."""
+        trav, alice, bob, acme, widget = org
+        sg = trav.subgraph([acme.id], depth=1, direction="in", relation_type="works_at")
+        assert ids(sg) == {acme.id, alice.id, bob.id}
+        assert triples(sg) == {(alice.id, "works_at", acme.id), (bob.id, "works_at", acme.id)}
+
+    def test_each_matching_edge_appears_once(self, org):
+        trav, alice, bob, acme, widget = org
+        sg = trav.subgraph([acme.id], depth=1, direction="in", relation_type="works_at")
+        assert len(sg.edges) == 2
+        assert all(isinstance(e, Edge) for e in sg.edges)
+
+    @pytest.mark.parametrize("direction", ["out", "in", "both"])
+    def test_filter_applies_in_every_direction(self, org, direction):
+        trav, alice, bob, acme, widget = org
+        sg = trav.subgraph([bob.id], depth=2, direction=direction, relation_type="works_at")
+        assert {e.relation_type for e in sg.edges} <= {"works_at"}
+
+    def test_both_directions_reach_coworkers(self, org):
+        trav, alice, bob, acme, widget = org
+        sg = trav.subgraph([bob.id], depth=2, direction="both", relation_type="works_at")
+        assert ids(sg) == {bob.id, acme.id, alice.id}
+        assert triples(sg) == {(bob.id, "works_at", acme.id), (alice.id, "works_at", acme.id)}
+
+    def test_pair_with_other_relations_only_is_skipped(self, graph):
+        """Regression guard: by_rel.get() is None for a visited pair that only has other relations."""
+        index, trav, node, edge = graph
+        a, b, c = node("A"), node("B"), node("C")
+        edge(a, b, "r")
+        edge(b, a, "other")  # both ends visited, wrong relation
+        edge(a, c, "r")
+        sg = trav.subgraph([a.id], depth=1, direction="out", relation_type="r")
+        assert triples(sg) == {(a.id, "r", b.id), (a.id, "r", c.id)}
+
+    def test_parallel_relations_keep_only_the_match(self, graph):
+        index, trav, node, edge = graph
+        a, b = node("A"), node("B")
+        edge(a, b, "follows")
+        edge(a, b, "likes")
+        sg = trav.subgraph([a.id], depth=1, relation_type="likes")
+        assert triples(sg) == {(a.id, "likes", b.id)}
+
+    def test_unknown_relation_returns_only_the_seeds(self, org):
+        trav, alice, *_ = org
+        sg = trav.subgraph([alice.id], depth=3, relation_type="nope")
+        assert ids(sg) == {alice.id}
+        assert sg.edges == []
+        assert sg.to_triples() == ["Alice (Person)"]
+
+    def test_triples_leave_out_other_relations(self, org):
+        trav, alice, bob, acme, widget = org
+        lines = trav.subgraph([acme.id], depth=1, relation_type="owns").to_triples()
+        assert lines == ["Acme (Org) -[owns]-> Widget (Product)"]
+
+    def test_none_means_every_relation(self, org):
+        trav, alice, bob, acme, widget = org
+        assert trav.subgraph([alice.id], depth=2, relation_type=None) == trav.subgraph([alice.id], depth=2)
