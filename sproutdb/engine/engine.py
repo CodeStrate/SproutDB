@@ -82,6 +82,9 @@ class SproutDB:
     def get_node(self, node_id: UUID) -> Node:
         return self._node_ops.get_node(node_id)
 
+    def list_nodes(self) -> list[Node]:
+        return self._node_ops.get_all_nodes()
+
     def has_node(self, node_id: UUID) -> bool:
         return self._node_ops.has_node(node_id)
 
@@ -115,6 +118,9 @@ class SproutDB:
 
     def get_edge(self, src_id: UUID, relation_type: str, dst_id: UUID) -> Edge:
         return self._edge_ops.get_edge(src_id, relation_type, dst_id)
+
+    def list_edges(self) -> list[Edge]:
+        return self._edge_ops.get_all_edges()
 
     def get_neighbors(self, node_id: UUID) -> dict[UUID, dict[str, Edge]]:
         return self._edge_ops.get_neighbors(node_id)

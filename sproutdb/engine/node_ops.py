@@ -22,6 +22,9 @@ class NodeOperations:
             raise NodeNotFoundError(node_id=node_id)
         return node
 
+    def get_all_nodes(self) -> list[Node]:
+        return [node for node in self.store._nodes.values()]
+
     def has_node(self, node_id: UUID) -> bool:
         return node_id in self.store._nodes
 
