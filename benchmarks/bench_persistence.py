@@ -9,22 +9,11 @@ import random
 import tempfile
 import time
 from collections import Counter
-from uuid import uuid4
 
-from sproutdb.utils import namespace as ns
-
-_tmp = tempfile.mkdtemp()
-ns.NAMESPACE_FILE = os.path.join(_tmp, "ns")
-open(ns.NAMESPACE_FILE, "w").write(str(uuid4()))
-ns.get_ns_uuid.cache_clear()
-
-from sproutdb.engine import engine as eng  # noqa: E402
-
-eng.SPROUTDB_DIR, eng.NAMESPACE_FILE = _tmp, ns.NAMESPACE_FILE
-
-from sproutdb import Edge, Node, SproutDB  # noqa: E402
-from sproutdb.graph import GraphIndex, GraphStorage  # noqa: E402
-from sproutdb.utils import merge_props  # noqa: E402
+# in-memory SproutDB() gets its own namespace, so no global namespace file is needed
+from sproutdb import Edge, Node, SproutDB
+from sproutdb.graph import GraphIndex, GraphStorage
+from sproutdb.utils import merge_props
 
 N_NODES, N_EDGES = 50_000, 100_000
 rng = random.Random(7)
