@@ -201,3 +201,20 @@ class TestBadDirectories:
         with pytest.raises(SnapshotError) as exc:
             SproutDB(path=db_path)
         assert isinstance(exc.value.__cause__, NodeNotFoundError)
+
+
+class TestExportEdges:
+    def test_every_edge_with_its_counts_and_pins_survives_reopen(self, db_path):
+        """Regression: _export unpacked _iter_edges() as (edge, key) instead of (key, edge)."""
+        with SproutDB(path=db_path) as db:
+            a, b = db.add_node("A", "P"), db.add_node("B", "P")
+            db.add_edge(a.id, b.id, "r", {"w": 1})
+            db.add_edge(a.id, b.id, "s")
+            db.add_edge(a.id, a.id, "self")
+            db.update_edge_props(a.id, "r", b.id, {"w": 2})  # 1-1 tie, counts recorded
+            db.set_edge_prop(a.id, "s", b.id, "pinned", True)
+            expected = storage_state(db.store)
+
+        reopened = SproutDB(path=db_path)
+        assert storage_state(reopened.store) == expected
+        assert len(reopened.list_edges()) == 3
