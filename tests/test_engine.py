@@ -157,3 +157,45 @@ class TestSubgraphFacade:
     def test_unknown_seed_raises(self, db):
         with pytest.raises(NodeNotFoundError):
             db.subgraph([uuid4()])
+
+
+class TestListAll:
+    def test_empty_graph(self, db):
+        assert db.list_nodes() == []
+        assert db.list_edges() == []
+
+    def test_returns_the_stored_objects(self, follows):
+        db, alice, bob = follows
+        assert {n.id for n in db.list_nodes()} == {alice.id, bob.id}
+        assert all(n is db.get_node(n.id) for n in db.list_nodes())
+        (edge,) = db.list_edges()
+        assert edge is db.get_edge(alice.id, "follows", bob.id)
+
+    def test_parallel_relations_and_self_loops_are_each_listed(self, follows):
+        db, alice, bob = follows
+        db.add_edge(alice.id, bob.id, "likes")
+        db.add_edge(alice.id, alice.id, "self")
+        triples = {(e.src_id, e.relation_type, e.dst_id) for e in db.list_edges()}
+        assert triples == {(alice.id, "follows", bob.id), (alice.id, "likes", bob.id), (alice.id, "self", alice.id)}
+
+    def test_reflect_removals(self, follows):
+        db, alice, bob = follows
+        carol = db.add_node("Carol", "Person")
+        db.add_edge(carol.id, alice.id, "follows")
+        db.remove_node(bob.id)
+        assert {n.id for n in db.list_nodes()} == {alice.id, carol.id}
+        assert [(e.src_id, e.dst_id) for e in db.list_edges()] == [(carol.id, alice.id)]
+
+    def test_returns_a_new_list_each_call(self, follows):
+        db, *_ = follows
+        db.list_nodes().clear()
+        db.list_edges().clear()
+        assert len(db.list_nodes()) == 2 and len(db.list_edges()) == 1
+
+
+class TestSubgraphRelationFilterFacade:
+    def test_passes_relation_type_through(self, follows):
+        db, alice, bob = follows
+        db.add_edge(bob.id, alice.id, "blocks")
+        sg = db.subgraph([alice.id], relation_type="blocks")
+        assert sg.to_triples() == ["Bob (Person) -[blocks]-> Alice (Person)"]

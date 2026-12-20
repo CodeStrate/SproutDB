@@ -166,5 +166,8 @@ class SproutDB:
         depth: int = 1,
         direction: Literal["in", "out", "both"] = "both",
         max_nodes: int | None = None,
+        relation_type: str | None = None,
     ) -> SubGraph:
-        return self._traversal.subgraph(seeds=seeds, depth=depth, direction=direction, max_nodes=max_nodes)
+        return self._traversal.subgraph(
+            seeds=seeds, depth=depth, direction=direction, max_nodes=max_nodes, relation_type=relation_type
+        )

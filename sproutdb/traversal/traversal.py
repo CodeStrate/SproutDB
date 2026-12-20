@@ -158,6 +158,7 @@ class GraphTraversal:
         depth: int = 1,
         direction: Literal["out", "in", "both"] = "both",
         max_nodes: int | None = None,
+        relation_type: str | None = None,
     ) -> SubGraph:
         if depth < 0:
             raise ValueError(f"Depth cannot be less than 0, passed ({depth})")
@@ -172,13 +173,20 @@ class GraphTraversal:
             if seed not in self.index.store._nodes:
                 raise NodeNotFoundError(node_id=seed)
 
-        visited = self._walk_graph(starts=seeds, max_depth=depth, max_nodes=max_nodes, direction=direction)
+        visited = self._walk_graph(
+            starts=seeds, max_depth=depth, max_nodes=max_nodes, direction=direction, relation_type=relation_type
+        )
         nodes: dict[UUID, Node] = {node_id: self.index.store._nodes[node_id] for node_id in visited}
         edges: list[Edge] = []
         for node_id in visited:
             for dst_id, by_rel in self.index.get_neighbors(node_id).items():
                 if dst_id in visited:
-                    edges.extend(by_rel.values())  # values() -> Edge object
+                    if relation_type is None:
+                        edges.extend(by_rel.values())  # values() -> Edge object
+                    else:
+                        rel_edge = by_rel.get(relation_type)
+                        if rel_edge is not None:
+                            edges.append(rel_edge)
 
         return SubGraph(nodes=nodes, edges=edges)
 
