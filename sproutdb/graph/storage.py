@@ -183,6 +183,16 @@ class GraphStorage:
         ids = self._name_idx.get(normalize_name(name), [])
         return list(ids)
 
+    # helper to get all graph edges
+    def _iter_edges(self) -> list[tuple[EdgeKey, Edge]]:
+        all_edges = []
+        for by_dst in self._succ.values():
+            for by_rel in by_dst.values():
+                for edge in by_rel.values():
+                    key: EdgeKey = (edge.src_id, edge.relation_type, edge.dst_id)
+                    all_edges.append((key, edge))
+        return all_edges
+
     # export storage to snapshot: helper
     def _export(
         self,
@@ -193,11 +203,9 @@ class GraphStorage:
             node_record.append((node, self._node_counts[node_id], self._node_pins[node_id]))
 
         edge_record: list[tuple[Edge, VoteCounts, set[PropPath]]] = []
-        for by_dst in self._succ.values():
-            for by_rel in by_dst.values():
-                for edge in by_rel.values():
-                    key: EdgeKey = (edge.src_id, edge.relation_type, edge.dst_id)
-                    edge_record.append((edge, self._edge_counts[key], self._edge_pins[key]))
+        all_edges = self._iter_edges()
+        for key, edge in all_edges:
+            edge_record.append((edge, self._edge_counts[key], self._edge_pins[key]))
 
         return node_record, edge_record
 

@@ -26,6 +26,9 @@ class EdgeOperations:
         except KeyError:
             raise EdgeNotFoundError(src_id, relation_type, dst_id) from None
 
+    def get_all_edges(self) -> list[Edge]:
+        return [edge for _, edge in self.store._iter_edges()]
+
     def get_neighbors(self, node_id: UUID) -> dict[UUID, dict[str, Edge]]:
         return self.index.get_neighbors(node_id)
 
