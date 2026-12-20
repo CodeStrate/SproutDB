@@ -97,3 +97,21 @@ class SubGraph(BaseModel):
                 lines.append(f"{node.name} ({node.label})")
 
         return lines
+
+    def chunk_ids(self, key: str = "chunk_ids") -> list[str | int]:
+        ids: list[str | int] = []
+        seen = set()
+
+        for item in [*self.nodes.values(), *self.edges]:
+            value = item.props.get(key) if item.props.get(key) is not None else None
+
+            if not isinstance(value, list):
+                continue
+            for cid in value:
+                if isinstance(cid, bool) or not isinstance(cid, (str, int)):
+                    continue
+                if cid in seen:
+                    continue
+                seen.add(cid)
+                ids.append(cid)
+        return ids

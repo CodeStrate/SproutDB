@@ -323,3 +323,97 @@ class TestRelationFilter:
     def test_none_means_every_relation(self, org):
         trav, alice, bob, acme, widget = org
         assert trav.subgraph([alice.id], depth=2, relation_type=None) == trav.subgraph([alice.id], depth=2)
+
+
+class TestChunkIds:
+    """SubGraph.chunk_ids() links retrieved facts back to the chunks they came from."""
+
+    @pytest.fixture
+    def db(self):
+        from sproutdb import SproutDB
+
+        return SproutDB()
+
+    def test_nodes_nearest_first_then_edges(self, db):
+        # seed -> near -> far, edges carry their own chunks
+        seed = db.add_node("Seed", "P", {"chunk_ids": [1]})
+        near = db.add_node("Near", "P", {"chunk_ids": [2]})
+        far = db.add_node("Far", "P", {"chunk_ids": [3]})
+        db.add_edge(seed.id, near.id, "r", {"chunk_ids": [10]})
+        db.add_edge(near.id, far.id, "r", {"chunk_ids": [11]})
+        sg = db.subgraph([seed.id], depth=2, direction="out")
+        assert sg.chunk_ids()[:3] == [1, 2, 3]  # nodes by distance from the seed
+        assert set(sg.chunk_ids()[3:]) == {10, 11}  # then edges
+
+    def test_duplicates_across_nodes_and_edges_appear_once_at_first_sighting(self, db):
+        a = db.add_node("A", "P", {"chunk_ids": [1, 2]})
+        b = db.add_node("B", "P", {"chunk_ids": [2, 3]})
+        db.add_edge(a.id, b.id, "r", {"chunk_ids": [3, 1, 4]})
+        assert db.subgraph([a.id]).chunk_ids() == [1, 2, 3, 4]
+
+    def test_string_ids(self, db):
+        a = db.add_node("A", "P", {"chunk_ids": ["doc1#0", "doc1#1"]})
+        assert db.subgraph([a.id]).chunk_ids() == ["doc1#0", "doc1#1"]
+
+    def test_ids_accumulated_by_merging(self, db):
+        db.merge_node("Acme", "Org", {"chunk_ids": [1]})
+        node = db.merge_node("acme", "Org", {"chunk_ids": [7]})
+        assert db.subgraph([node.id]).chunk_ids() == [1, 7]
+
+    def test_items_without_the_key_are_skipped(self, db):
+        a = db.add_node("A", "P")
+        b = db.add_node("B", "P", {"chunk_ids": [5]})
+        db.add_edge(a.id, b.id, "r", {"weight": 1})
+        assert db.subgraph([a.id]).chunk_ids() == [5]
+
+    @pytest.mark.parametrize("value", [7, "7", None, {"id": 7}])
+    def test_non_list_values_are_skipped(self, db, value):
+        a = db.add_node("A", "P", {"chunk_ids": value})
+        assert db.subgraph([a.id]).chunk_ids() == []
+
+    def test_bools_are_not_ids(self, db):
+        """isinstance(True, int) is True, so bool needs its own check."""
+        a = db.add_node("A", "P", {"chunk_ids": [True, 1, False]})
+        assert db.subgraph([a.id]).chunk_ids() == [1]
+
+    def test_unhashable_and_non_id_values_are_skipped_not_raised(self, db):
+        """Regression: a nested list or dict reached the seen-set and raised TypeError."""
+        a = db.add_node("A", "P", {"chunk_ids": [[1, 2], {"id": 3}, 4]})
+        assert db.subgraph([a.id]).chunk_ids() == [4]
+
+    def test_floats_and_none_are_not_ids(self, db):
+        a = db.add_node("A", "P", {"chunk_ids": [1.5, None, 2]})
+        assert db.subgraph([a.id]).chunk_ids() == [2]
+
+    def test_custom_key(self, db):
+        a = db.add_node("A", "P", {"source_ids": ["s1"], "chunk_ids": [1]})
+        sg = db.subgraph([a.id])
+        assert sg.chunk_ids(key="source_ids") == ["s1"]
+        assert sg.chunk_ids() == [1]
+
+    def test_only_items_inside_the_subgraph_count(self, db):
+        a = db.add_node("A", "P", {"chunk_ids": [1]})
+        b = db.add_node("B", "P", {"chunk_ids": [2]})
+        c = db.add_node("C", "P", {"chunk_ids": [3]})
+        db.add_edge(a.id, b.id, "r", {"chunk_ids": [10]})
+        db.add_edge(b.id, c.id, "r", {"chunk_ids": [11]})
+        assert db.subgraph([a.id], depth=1, direction="out").chunk_ids() == [1, 2, 10]
+
+    def test_respects_the_relation_filter(self, db):
+        a = db.add_node("A", "P")
+        b = db.add_node("B", "P")
+        db.add_edge(a.id, b.id, "keep", {"chunk_ids": [1]})
+        db.add_edge(a.id, b.id, "drop", {"chunk_ids": [2]})
+        assert db.subgraph([a.id], relation_type="keep").chunk_ids() == [1]
+
+    def test_empty_subgraph(self):
+        from sproutdb.graph import SubGraph
+
+        assert SubGraph().chunk_ids() == []
+
+    def test_returns_a_new_list(self, db):
+        a = db.add_node("A", "P", {"chunk_ids": [1]})
+        sg = db.subgraph([a.id])
+        sg.chunk_ids().append(99)
+        assert sg.chunk_ids() == [1]
+        assert db.get_node(a.id).props["chunk_ids"] == [1]
