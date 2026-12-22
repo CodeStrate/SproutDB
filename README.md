@@ -60,6 +60,10 @@ db.add_edge(alice.id, acme.id, "works_at", {"since": 2021})
 db.get_node(alice.id).name            # 'Alice'
 db.find_nodes("alice")                # case- and whitespace-insensitive
 db.get_edge(alice.id, "works_at", acme.id).props   # {'since': 2021}
+db.list_nodes(), db.list_edges()      # everything, as lists
+
+db.remove_edge(alice.id, "works_at", acme.id)
+db.remove_node(acme.id)               # also removes every edge touching it
 ```
 
 Nodes are identified by UUID, so two people named Alice stay two nodes. Edges are identified by source, relation and destination, so two nodes can share several relations. Props must be JSON-compatible; dates, sets and other types are rejected when added.
@@ -104,20 +108,37 @@ Labels must match exactly, so Mercury the planet and Mercury the element stay se
 ```python
 from sproutdb import SproutDB
 
+chunks = {
+    1: "Alice has been CEO of Acme Corp since 2019.",
+    2: "Acme Corp makes Widget X.",
+    3: "Bob joined Acme Corp as an engineer.",
+}
+
 db = SproutDB()
-acme = db.add_node("Acme Corp", "Org")
-alice = db.add_node("Alice", "Person")
-widget = db.add_node("Widget X", "Product")
-db.add_edge(alice.id, acme.id, "ceo_of")
-db.add_edge(acme.id, widget.id, "makes")
+acme = db.add_node("Acme Corp", "Org", {"chunk_ids": [1, 2, 3]})
+alice = db.add_node("Alice", "Person", {"chunk_ids": [1]})
+bob = db.add_node("Bob", "Person", {"chunk_ids": [3]})
+widget = db.add_node("Widget X", "Product", {"chunk_ids": [2]})
+db.add_edge(alice.id, acme.id, "ceo_of", {"chunk_ids": [1]})
+db.add_edge(bob.id, acme.id, "works_at", {"chunk_ids": [3]})
+db.add_edge(acme.id, widget.id, "makes", {"chunk_ids": [2]})
 
 sg = db.subgraph([acme.id], depth=1, direction="both", max_nodes=50)
 print("\n".join(sg.to_triples()))
 # Acme Corp (Org) -[makes]-> Widget X (Product)
 # Alice (Person) -[ceo_of]-> Acme Corp (Org)
+# Bob (Person) -[works_at]-> Acme Corp (Org)
+
+leaders = db.subgraph([acme.id], direction="in", relation_type="ceo_of")
+print("\n".join(leaders.to_triples()))
+# Alice (Person) -[ceo_of]-> Acme Corp (Org)
+
+sources = [chunks[c] for c in sg.chunk_ids()]   # the passages behind those facts
 ```
 
-`subgraph` walks `depth` hops from one or more nodes, along outgoing edges, incoming edges, or both. The walk is breadth-first, so `max_nodes` keeps the closest nodes, and the starting nodes are always kept. `to_triples()` prints one line per edge, plus a line for any node with no edges, so starting nodes never drop out of the prompt. `bfs` and `shortest_path` (Dijkstra with a `weight_key`) are also available.
+`subgraph` walks `depth` hops from one or more nodes, along outgoing edges, incoming edges, or both, optionally following a single `relation_type`. The walk is breadth-first, so `max_nodes` keeps the closest nodes, and the starting nodes are always kept. `to_triples()` prints one line per edge, plus a line for any node with no edges, so starting nodes never drop out of the prompt.
+
+`chunk_ids()` collects the `chunk_ids` lists from the subgraph's nodes and edges, closest nodes first and without duplicates, so the facts and the passages they came from can go into the same prompt. SproutDB stores the ids, not the text: keep chunk text in your own store, since long strings in props are kept once per version for voting. Pass `key=` if your props use a different name. `bfs` and `shortest_path` (Dijkstra with a `weight_key`) are also available.
 
 ## Persistence
 
