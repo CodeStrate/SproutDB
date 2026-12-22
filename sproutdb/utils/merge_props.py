@@ -24,6 +24,19 @@ def _count_vote(counts: VoteCounts, path: PropPath, value: Any) -> None:
     counts.setdefault(path, Counter())[val_key] += 1
 
 
+def _pick_vote_winner(counter: Counter, current_value: Any) -> Any:
+    """Majority value from the counter, ties or an empty Counter keep current_value. Never makes changes to the counter itself."""
+    # get key from current_value for counter
+    current_key = json.dumps(current_value, sort_keys=True)
+    current_votes = max(counter.get(current_key, 0), 1)  # at least 1 if key isn't there or is 0 for any reason.
+
+    if current_votes >= max(counter.values(), default=0):
+        return current_value
+
+    winner_key = max(counter, key=counter.get)
+    return json.loads(winner_key)
+
+
 def merge_props(
     existing_props: dict, incoming_props: dict, counts: VoteCounts, pinned_props: set[PropPath], _prefix: PropPath = ()
 ) -> dict:
@@ -89,10 +102,8 @@ def merge_props(
 
             _count_vote(counts, path, new_value)
 
-            # pick winner : one with the higher counts.
-            if counter[current_key] != max(counter.values()):
-                winner_key = max(counter, key=counter.get)
-                current_props[key] = json.loads(winner_key)
+            # pick winner.
+            current_props[key] = _pick_vote_winner(counter, current_props[key])
 
     return current_props
 
