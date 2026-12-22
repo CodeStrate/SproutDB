@@ -6,6 +6,10 @@ from uuid import UUID
 # Type-hint-only import: graph imports this module, so a runtime import here would be circular.
 if TYPE_CHECKING:
     from sproutdb.graph.schemas import EdgeKey, Node
+    from sproutdb.utils import PropPath
+
+
+class SproutDBWarning(UserWarning): ...
 
 
 class SproutDBError(Exception):
@@ -84,3 +88,17 @@ class StorageNotEmptyError(SproutDBError, RuntimeError):
     def __init__(self, count: int | None = None):
         self.count = count
         super().__init__(f"Snapshot cannot be restored. Storage is not empty: {count} Nodes in storage.")
+
+
+class PropNotPinnedError(SproutDBError, KeyError):
+    def __init__(self, path: PropPath, pinned_below: list[PropPath] | None = None):
+        self.path = path
+        self.pinned_below = pinned_below or []
+        # same idea as AmbiguousNode
+        message = f"Prop path {path!r} is not pinned."
+        if self.pinned_below:
+            preview = ", ".join(repr(p) for p in self.pinned_below[:2])
+            remaining = len(self.pinned_below) - 2
+            suffix = f", and {remaining} more" if remaining > 0 else ""
+            message = f"Prop path {path!r} is not pinned; pinned below it: {preview}{suffix}"
+        super().__init__(message)

@@ -14,6 +14,11 @@ from .node_ops import NodeOperations
 
 class SproutDB:
     def __init__(self, path: str | os.PathLike | None = None):
+        """Open a database. With path=None everything stays in memory. With a path, that folder
+        is created if needed and its snapshot loaded; ~ expands and the path is resolved once.
+
+        Raises SnapshotError if the folder's snapshot is damaged or belongs to another database.
+        """
         # expands ~ to user dir (/User/username/path)
         self._path = None if path is None else os.path.abspath(os.path.expanduser(path))
         self._namespace = uuid4() if path is None else load_or_create_namespace(self._path)
@@ -32,6 +37,10 @@ class SproutDB:
 
     # Load from a snapshot
     def _load(self, snapshot: Snapshot) -> None:
+        """Restore a snapshot into empty storage and rebuild the indexes.
+
+        Raises SnapshotError if the snapshot belongs to another database or is inconsistent.
+        """
         file = os.path.join(self._path, "snapshot.json")
         # instance don't have the same ns, its from a different instance, can't be loaded
         if snapshot.namespace != self._namespace:
@@ -50,6 +59,10 @@ class SproutDB:
 
     # build a snapshot checkpoint
     def checkpoint(self) -> None:
+        """Write the whole graph to path/snapshot.json atomically.
+
+        Raises ValueError for an in-memory database.
+        """
         if self._path is None:
             raise ValueError("this SproutDB instance is in-memory; open it with SproutDB(path=...) to persist.")
         nodes, edges = self.store._export()
@@ -65,6 +78,7 @@ class SproutDB:
 
     # close connection
     def close(self):
+        """Checkpoint if the database has a path. Does nothing in memory."""
         if self._path is not None:
             self.checkpoint()
 
@@ -72,6 +86,7 @@ class SproutDB:
         return self
 
     def __exit__(self, exc_type, exc, tb):
+        """Save only on a clean exit, so a failed block leaves the last snapshot untouched."""
         if exc_type is None:
             self.close()
 

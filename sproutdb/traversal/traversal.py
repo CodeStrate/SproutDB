@@ -13,6 +13,9 @@ class GraphTraversal:
 
     # helper for neighbors / predecessors
     def _next_nodes(self, node_id: UUID, relation_type: str | None, direction: str) -> list[UUID]:
+        """Ids one hop from node_id in direction ("out", "in" or "both"), optionally only along
+        relation_type. With "both" a node can appear twice.
+        """
         next_nodes = []
         if direction in ("out", "both"):
             if relation_type is None:
@@ -36,7 +39,12 @@ class GraphTraversal:
         direction: str = "out",
         relation_type: str | None = None,
     ) -> dict[UUID, int]:
+        """Breadth-first walk from every start at once.
 
+        Returns {node_id: depth} in visit order: starts first, then nearest nodes. Stops expanding
+        at max_depth hops and stops entirely once max_nodes nodes are collected. Starts are
+        always included.
+        """
         visited: dict[UUID, int] = {}
         q = deque()
         for start in starts:
@@ -63,6 +71,11 @@ class GraphTraversal:
     def bfs(
         self, start: UUID, relation_type: str | None = None, node_label: str | None = None, max_depth: int | None = None
     ) -> list[tuple[UUID, int]]:
+        """Nodes reachable from start along outgoing edges, as (node_id, depth) in visit order.
+
+        relation_type limits which edges are followed; node_label only filters the result, so
+        nodes of other labels are still walked through. An unknown start returns [].
+        """
         if start not in self.index.store._nodes:
             return []
 
@@ -80,6 +93,12 @@ class GraphTraversal:
 
     # dijkstra if weight, fall back to bfs otherwise
     def shortest_path(self, start, end, weight_key=None, relation_type=None):
+        """Path from start to end as a list of node ids, or [] if there's none or either node is
+        unknown. Follows outgoing edges.
+
+        With weight_key, uses Dijkstra on that edge prop (a missing weight counts as 1) and
+        raises NegativeWeightError on a negative weight. Without it, finds the fewest hops.
+        """
         if start not in self.index.store._nodes or end not in self.index.store._nodes:
             return []
 
@@ -91,6 +110,7 @@ class GraphTraversal:
         return self._dijkstra_shortest_path(start, end, weight_key, relation_type)
 
     def _bfs_shortest_path(self, start, end, relation_type=None):
+        """Fewest-hops path from start to end along outgoing edges, or []."""
         parent = {start: None}
         q = deque([start])
 
@@ -111,6 +131,9 @@ class GraphTraversal:
         return []
 
     def _dijkstra_shortest_path(self, start, end, weight_key, relation_type=None):
+        """Lowest total weight path from start to end along outgoing edges, or [].
+        Parallel relations between two nodes are separate candidates.
+        """
         parent = {start: None}
         dist = {start: 0}
         heap = [(0, start)]
@@ -160,6 +183,14 @@ class GraphTraversal:
         max_nodes: int | None = None,
         relation_type: str | None = None,
     ) -> SubGraph:
+        """Nodes within depth hops of seeds, plus the edges between them.
+
+        The walk is breadth-first in direction ("out", "in" or "both"), so max_nodes keeps the
+        nearest nodes; seeds are always kept. With relation_type, only that relation is walked
+        and returned.
+
+        Raises ValueError for bad arguments and NodeNotFoundError for an unknown seed.
+        """
         if depth < 0:
             raise ValueError(f"Depth cannot be less than 0, passed ({depth})")
 
@@ -192,6 +223,7 @@ class GraphTraversal:
 
     @staticmethod
     def _reconstruct_path(parent, end):
+        """Follow parent links back from end and return the path start-first."""
         path = []
         node = end
         while node is not None:

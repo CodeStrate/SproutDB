@@ -3,10 +3,9 @@ from collections import Counter
 from copy import deepcopy
 from typing import Any
 
-## Prop Merge Policy Utility - Merging by majority vote
+from .merge_types import PropPath, VoteCounts
 
-PropPath = tuple[str, ...]  # ellipsis here just makes it a tuple of strings of any length
-VoteCounts = dict[PropPath, Counter]
+## Prop Merge Policy Utility - Merging by majority vote
 
 
 def as_prop_path(path: str | PropPath) -> PropPath:
@@ -20,6 +19,7 @@ def as_prop_path(path: str | PropPath) -> PropPath:
 
 # count a vote
 def _count_vote(counts: VoteCounts, path: PropPath, value: Any) -> None:
+    """Record one vote for value at path, keyed by its JSON so equal values count together."""
     val_key = json.dumps(value, sort_keys=True)
     counts.setdefault(path, Counter())[val_key] += 1
 
@@ -27,7 +27,13 @@ def _count_vote(counts: VoteCounts, path: PropPath, value: Any) -> None:
 def merge_props(
     existing_props: dict, incoming_props: dict, counts: VoteCounts, pinned_props: set[PropPath], _prefix: PropPath = ()
 ) -> dict:
+    """Merge incoming_props into a copy of existing_props and return it.
 
+    Lists gain new items in order, dicts merge key by key, and other values go to a majority
+    vote recorded in counts (ties keep the current value). Pinned paths never change, though
+    scalar votes for them are still counted, and a parent can't be replaced while a path
+    inside it is pinned. Only counts is mutated.
+    """
     # 1. copy existing_props
     current_props = dict(existing_props)
 
@@ -92,6 +98,11 @@ def merge_props(
 
 
 def set_prop_at(props: dict, path: PropPath, value: Any) -> dict:
+    """Return a copy of props with value set at path, copying each level on the way down and
+    creating missing dicts. props itself isn't modified.
+
+    Raises ValueError for an empty path and TypeError if a level on the path isn't a dict.
+    """
     if len(path) == 0:
         raise ValueError(f"Props path is empty. Cannot set prop: {value}") from None
 
