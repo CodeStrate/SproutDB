@@ -26,6 +26,12 @@ class PinsRemainingWarning(SproutDBWarning):
         super().__init__(message)
 
 
+class AlreadyPinnedWarning(SproutDBWarning):
+    def __init__(self, path: PropPath):
+        self.path = path
+        super().__init__(f"Prop path {path!r} is already pinned; nothing changed.")
+
+
 class SproutDBError(Exception):
     # KeyError.__str__ repr-quotes its message; keep plain text for every subclass.
     def __str__(self) -> str:
@@ -116,3 +122,9 @@ class PropNotPinnedError(SproutDBError, KeyError):
             suffix = f", and {remaining} more" if remaining > 0 else ""
             message = f"Prop path {path!r} is not pinned; pinned below it: {preview}{suffix}"
         super().__init__(message)
+
+
+class PropNotFoundError(SproutDBError, KeyError):
+    def __init__(self, path: PropPath):
+        self.path = path
+        super().__init__(f"Prop path {path!r} doesn't exist, so it can't be pinned.")

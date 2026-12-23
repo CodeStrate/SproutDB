@@ -1,10 +1,9 @@
 from typing import Any
 from uuid import UUID
 
+from sproutdb.exceptions import EdgeNotFoundError
 from sproutdb.graph import Edge, GraphIndex, GraphStorage, edge_id
 from sproutdb.utils import PropPath, as_prop_path
-
-from ..exceptions import EdgeNotFoundError
 
 
 class EdgeOperations:

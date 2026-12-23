@@ -1,5 +1,6 @@
 from .engine import SproutDB
 from .exceptions import (
+    AlreadyPinnedWarning,
     AmbiguousNodeNameError,
     DuplicateEdgeError,
     DuplicateNodeError,
@@ -7,6 +8,7 @@ from .exceptions import (
     NegativeWeightError,
     NodeNotFoundError,
     PinsRemainingWarning,
+    PropNotFoundError,
     PropNotPinnedError,
     SnapshotError,
     SproutDBError,

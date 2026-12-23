@@ -4,7 +4,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field
 
 from sproutdb.graph import Edge, GraphIndex, Node
-from sproutdb.utils import PropPath, VoteCounts, prepare_unpin
+from sproutdb.utils import PropPath, VoteCounts, prepare_pin, prepare_unpin
 
 
 class NodeReference(BaseModel):
@@ -61,4 +61,20 @@ class UnpinProp(Operation):
         return below
 
 
-AnyOperation = Annotated[Union[UnpinProp], Field(discriminator="op")]
+class PinProp(Operation):
+    op: Literal["pin_prop"] = "pin_prop"
+    target: OperationTarget
+    path: PropPath
+
+    def check(self, index):
+        holder, pins, _ = self.target.find(index)
+        already_pinned = prepare_pin(holder.props, pins, self.path)
+        return pins, already_pinned
+
+    def apply(self, index, prepared_op):
+        pins, already_pinned = prepared_op
+        pins.add(self.path)  # a set, so pinning twice changes nothing
+        return already_pinned
+
+
+AnyOperation = Annotated[Union[PinProp, UnpinProp], Field(discriminator="op")]

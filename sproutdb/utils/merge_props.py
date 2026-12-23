@@ -3,7 +3,7 @@ from collections import Counter
 from copy import deepcopy
 from typing import Any
 
-from sproutdb.exceptions import PropNotPinnedError
+from sproutdb.exceptions import PropNotFoundError, PropNotPinnedError
 
 from .merge_types import PropPath, VoteCounts
 
@@ -144,6 +144,20 @@ def set_prop_at(props: dict, path: PropPath, value: Any) -> dict:
     # assign value at the last level
     current[path[-1]] = deepcopy(value)
     return result_props
+
+
+def prepare_pin(props: dict, pins: set[PropPath], path: PropPath) -> bool:
+    """Check that path can be pinned and return whether it already is.
+
+    Raises PropNotFoundError if path doesn't exist in props, including when a level on the
+    way down isn't a dict. Mutates nothing.
+    """
+    try:
+        get_prop_at(props, path)
+    except (KeyError, TypeError):
+        # TypeError: a level on the path is a list, str or number, so the next key can't exist
+        raise PropNotFoundError(path) from None
+    return path in pins
 
 
 def prepare_unpin(

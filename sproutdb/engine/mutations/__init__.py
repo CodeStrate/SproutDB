@@ -1,1 +1,1 @@
-from .mutations import AnyOperation, EdgeReference, NodeReference, Operation, UnpinProp
+from .mutations import AnyOperation, EdgeReference, NodeReference, Operation, PinProp, UnpinProp

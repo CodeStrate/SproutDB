@@ -4,6 +4,7 @@ from typing import Any, Literal
 from uuid import UUID, uuid4
 
 from sproutdb.exceptions import (
+    AlreadyPinnedWarning,
     DuplicateEdgeError,
     DuplicateNodeError,
     NodeNotFoundError,
@@ -17,7 +18,7 @@ from sproutdb.traversal import GraphTraversal
 from sproutdb.utils import PropPath, as_prop_path, load_or_create_namespace
 
 from .edge_ops import EdgeOperations
-from .mutations import EdgeReference, NodeReference, Operation, UnpinProp
+from .mutations import EdgeReference, NodeReference, Operation, PinProp, UnpinProp
 from .node_ops import NodeOperations
 
 
@@ -140,6 +141,13 @@ class SproutDB:
     def set_node_prop(self, node_id: UUID, path: str | PropPath, value: Any) -> Node:
         return self._node_ops.set_node_prop(node_id, path, value)
 
+    def pin_node_prop(self, node_id: UUID, path: str | PropPath) -> Node:
+        prop_path = as_prop_path(path)
+        already_pinned = self._run(PinProp(target=NodeReference(node_id=node_id), path=prop_path))
+        if already_pinned:
+            warnings.warn(AlreadyPinnedWarning(prop_path), stacklevel=2)
+        return self.get_node(node_id)
+
     def unpin_node_prop(self, node_id: UUID, path: str | PropPath, revote: bool = False) -> Node:
         prop_path = as_prop_path(path)
         below = self._run(UnpinProp(target=NodeReference(node_id=node_id), path=prop_path, revote=revote))
@@ -180,6 +188,14 @@ class SproutDB:
 
     def update_edge_props(self, src_id: UUID, relation_type: str, dst_id: UUID, props: dict) -> Edge:
         return self._edge_ops.update_edge_props(src_id, relation_type, dst_id, props)
+
+    def pin_edge_prop(self, src_id: UUID, relation_type: str, dst_id: UUID, path: str | PropPath) -> Edge:
+        prop_path = as_prop_path(path)
+        target = EdgeReference(src_id=src_id, relation_type=relation_type, dst_id=dst_id)
+        already_pinned = self._run(PinProp(target=target, path=prop_path))
+        if already_pinned:
+            warnings.warn(AlreadyPinnedWarning(prop_path), stacklevel=2)
+        return self.get_edge(src_id, relation_type, dst_id)
 
     def unpin_edge_prop(
         self, src_id: UUID, relation_type: str, dst_id: UUID, path: str | PropPath, revote: bool = False
