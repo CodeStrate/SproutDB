@@ -126,43 +126,6 @@ class TestAddEdge:
         assert "nonexistent" not in index.relation_index
 
 
-class TestGetEdge:
-    def test_get_edge_round_trips(self, index, alice, bob):
-        index.add_node(alice)
-        index.add_node(bob)
-        index.add_edge(Edge(src_id=alice.id, dst_id=bob.id, relation_type="follows", props={"since": 2020}))
-
-        edge = index.get_edge((alice.id, "follows", bob.id))
-        assert edge.props == {"since": 2020}
-
-    def test_get_edge_missing_relation_raises(self, index, alice, bob):
-        index.add_node(alice)
-        index.add_node(bob)
-        with pytest.raises(KeyError):
-            index.get_edge((alice.id, "follows", bob.id))
-
-    def test_get_edge_missing_dst_raises(self, index, alice, bob, carol):
-        index.add_node(alice)
-        index.add_node(bob)
-        index.add_node(carol)
-        index.add_edge(Edge(src_id=alice.id, dst_id=carol.id, relation_type="follows"))
-        with pytest.raises(KeyError):
-            index.get_edge((alice.id, "follows", bob.id))
-
-    def test_get_edge_unknown_src_raises(self, index, bob):
-        index.add_node(bob)
-        with pytest.raises(KeyError):
-            index.get_edge((uuid4(), "follows", bob.id))
-
-    def test_get_edge_does_not_pollute_storage_on_miss(self, index, storage, alice, bob):
-        index.add_node(alice)
-        index.add_node(bob)
-        with pytest.raises(KeyError):
-            index.get_edge((alice.id, "follows", bob.id))
-        # a missed lookup must not plant a phantom entry back into real storage
-        assert storage._neighbors(alice.id) == {}
-
-
 class TestGetNeighbors:
     def test_get_neighbors_delegates_to_storage(self, index, storage, alice, bob):
         index.add_node(alice)

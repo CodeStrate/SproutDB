@@ -1,6 +1,7 @@
 from uuid import uuid4
 
 import pytest
+from pydantic import ValidationError
 
 from sproutdb import AmbiguousNodeNameError, EdgeNotFoundError, NodeNotFoundError, SproutDB
 from tests.helpers import assert_index_consistent
@@ -45,6 +46,74 @@ class TestMergeNode:
         db.add_node("apple", "Company")
         with pytest.raises(AmbiguousNodeNameError):
             db.merge_node("APPLE", "Company")
+
+    def test_keeps_first_seen_display_name(self, db):
+        db.merge_node("Acme Corp", "Org")
+        assert db.merge_node("acme corp ", "Org").name == "Acme Corp"
+
+    def test_existing_node_without_props_is_a_no_op(self, db):
+        """Regression: props=None reached dict.update(None) -> TypeError."""
+        first = db.merge_node("Acme", "Org", {"founded": 2015})
+        before = dict(db.store._node_counts[first.id])
+        again = db.merge_node("acme", "Org")
+        assert again is first and again.props == {"founded": 2015}
+        assert db.store._node_counts[first.id] == before  # no extra votes
+
+    def test_new_node_without_props(self, db):
+        node = db.merge_node("Acme", "Org")
+        assert node.props == {} and db.get_node(node.id) is node
+
+    def test_returns_the_stored_node(self, db):
+        first = db.merge_node("Acme", "Org")
+        assert first is db.get_node(first.id)
+        assert db.merge_node("acme", "Org", {"x": 1}) is first
+
+    def test_same_name_different_label_are_separate_entities(self, db):
+        company = db.merge_node("Apple", "Company")
+        fruit = db.merge_node("apple", "Fruit")
+        assert company.id != fruit.id
+        assert db.merge_node("APPLE", "Company").id == company.id
+
+    def test_ambiguous_reports_only_same_label_candidates(self, db):
+        """Regression: the error carried every node with the name, any label."""
+        db.add_node("Apple", "Company")
+        db.add_node("apple", "Company")
+        db.add_node("Apple", "Fruit")
+        with pytest.raises(AmbiguousNodeNameError) as exc:
+            db.merge_node("apple", "Company", {"x": 1})
+        assert {n.label for n in exc.value.matches} == {"Company"}
+        assert len(exc.value.matches) == 2
+
+    def test_ambiguous_creates_and_changes_nothing(self, db):
+        db.add_node("Apple", "Company")
+        db.add_node("apple", "Company")
+        before = storage_state(db.store), index_state(db.index)
+        with pytest.raises(AmbiguousNodeNameError):
+            db.merge_node("apple", "Company", {"x": 1})
+        assert (storage_state(db.store), index_state(db.index)) == before
+
+    def test_blank_name_is_rejected_and_creates_nothing(self, db):
+        with pytest.raises(ValidationError):
+            db.merge_node("   ", "Org")
+        assert db.list_nodes() == []
+
+
+class TestFindNode:
+    def test_ignores_case_and_whitespace(self, db):
+        node = db.add_node("Acme Corp", "Org")
+        assert db.find_node("  acme   corp ") is node
+
+    def test_miss_reports_the_queried_name(self, db):
+        with pytest.raises(NodeNotFoundError) as exc:
+            db.find_node("Nobody")
+        assert exc.value.name == "Nobody"
+
+    def test_ambiguous_across_variants(self, db):
+        db.add_node("Acme", "Org")
+        db.add_node("acme", "Org")
+        with pytest.raises(AmbiguousNodeNameError) as exc:
+            db.find_node("ACME")
+        assert len(exc.value.matches) == 2
 
 
 class TestAddEdgeReturn:

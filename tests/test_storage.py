@@ -460,3 +460,46 @@ class TestSetProp:
         storage, alice, bob = pair
         with pytest.raises(EdgeNotFoundError):
             storage._set_edge_prop((alice.id, "nope", bob.id), ("x",), 1)
+
+
+class TestFindEdge:
+    @pytest.fixture
+    def carol(self):
+        return Node(name="Carol", label="Person")
+
+    def test_returns_the_stored_edge(self, storage, alice, bob):
+        storage._add_node(alice)
+        storage._add_node(bob)
+        stored = storage._add_edge(Edge(src_id=alice.id, dst_id=bob.id, relation_type="follows", props={"since": 2020}))
+        assert storage._find_edge((alice.id, "follows", bob.id)) is stored
+
+    def test_missing_relation_names_the_edge(self, storage, alice, bob):
+        storage._add_node(alice)
+        storage._add_node(bob)
+        with pytest.raises(EdgeNotFoundError) as exc:
+            storage._find_edge((alice.id, "follows", bob.id))
+        assert (exc.value.src_id, exc.value.relation_type, exc.value.dst_id) == (alice.id, "follows", bob.id)
+
+    def test_missing_dst(self, storage, alice, bob, carol):
+        for n in (alice, bob, carol):
+            storage._add_node(n)
+        storage._add_edge(Edge(src_id=alice.id, dst_id=carol.id, relation_type="follows"))
+        with pytest.raises(EdgeNotFoundError):
+            storage._find_edge((alice.id, "follows", bob.id))
+
+    def test_unknown_src(self, storage, bob):
+        storage._add_node(bob)
+        with pytest.raises(EdgeNotFoundError):
+            storage._find_edge((uuid4(), "follows", bob.id))
+
+    def test_a_miss_plants_no_entries(self, storage, alice, bob):
+        """_succ is a defaultdict, so a lookup with [] instead of .get() would create entries."""
+        storage._add_node(alice)
+        storage._add_node(bob)
+        ghost = uuid4()
+        for key in ((alice.id, "follows", bob.id), (ghost, "follows", bob.id)):
+            with pytest.raises(EdgeNotFoundError):
+                storage._find_edge(key)
+        assert storage._neighbors(alice.id) == {}
+        assert ghost not in storage._succ
+        assert_storage_consistent(storage)

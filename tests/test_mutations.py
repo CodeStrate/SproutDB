@@ -14,9 +14,23 @@ from uuid import uuid4
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
-from sproutdb import SproutDB
-from sproutdb.engine.mutations import AnyOperation, EdgeReference, NodeReference, PinProp, UnpinProp, UpdateProps
-from tests.test_restore import storage_state
+from sproutdb import DuplicateNodeError, EdgeNotFoundError, NodeNotFoundError, SproutDB
+from sproutdb.engine.mutations import (
+    AddEdge,
+    AddNode,
+    AnyOperation,
+    EdgeReference,
+    MergeNode,
+    NodeReference,
+    PinProp,
+    RemoveEdge,
+    RemoveNode,
+    SetProp,
+    UnpinProp,
+    UpdateProps,
+)
+from sproutdb.graph import Edge, Node, edge_id
+from tests.test_restore import index_state, storage_state
 
 adapter = TypeAdapter(AnyOperation)
 
@@ -24,8 +38,15 @@ NODE = NodeReference(node_id=uuid4())
 EDGE = EdgeReference(src_id=uuid4(), relation_type="follows", dst_id=uuid4())
 
 EXAMPLES = [
+    MergeNode(node=Node(name="acme corp ", label="Org", props={"chunk_ids": [7], "founded": 2016})),
+    RemoveNode(target=NODE),
+    RemoveEdge(target=EDGE),
+    AddNode(node=Node(name="Acme Corp", label="Org", props={"chunk_ids": [1], "address": {"city": "SF"}})),
+    AddEdge(edge=Edge(id=uuid4(), src_id=uuid4(), dst_id=uuid4(), relation_type="works_at", props={"since": 2019})),
     UpdateProps(target=NODE, props={"founded": 2015, "address": {"city": "SF"}, "chunk_ids": [1, "doc#2"]}),
     UpdateProps(target=EDGE, props={"since": 2019, "weight": 0.5, "note": None}),
+    SetProp(target=NODE, path=("address", "city"), value={"name": "SF", "zip": ["94105"]}),
+    SetProp(target=EDGE, path=("since",), value=None, pin=False),
     PinProp(target=NODE, path=("address", "city")),
     PinProp(target=EDGE, path=("since",)),
     UnpinProp(target=NODE, path=("address", "city"), revote=True),
@@ -43,7 +64,9 @@ class TestRecords:
     def test_every_operation_has_an_example(self):
         assert operation_classes() == {type(op) for op in EXAMPLES}
 
-    @pytest.mark.parametrize("op", EXAMPLES, ids=lambda op: f"{op.op}-{op.target.kind}")
+    @pytest.mark.parametrize(
+        "op", EXAMPLES, ids=lambda op: f"{op.op}-{op.target.kind}" if hasattr(op, "target") else op.op
+    )
     def test_json_round_trip_gives_the_same_class_and_fields(self, op):
         back = adapter.validate_json(op.model_dump_json())
         assert type(back) is type(op)
@@ -63,6 +86,215 @@ class TestRecords:
     def test_unknown_op_is_rejected(self):
         with pytest.raises(ValidationError):
             adapter.validate_python({"op": "drop_everything", "target": NODE.model_dump()})
+
+
+def state(db: SproutDB):
+    return storage_state(db.store), index_state(db.index)
+
+
+class TestAddNodeRecord:
+    def test_keeps_the_facades_id(self):
+        db = SproutDB()
+        node = db.add_node("Acme", "Org")
+        record = AddNode(node=Node(id=node.id, name="Acme", label="Org"))
+        assert adapter.validate_json(record.model_dump_json()).node.id == node.id
+
+    def test_existing_id_fails_in_check_and_changes_nothing(self):
+        db = SproutDB()
+        node = db.add_node("Acme", "Org", {"founded": 2015})
+        before = state(db)
+        op = AddNode(node=Node(id=node.id, name="Other", label="Org"))
+        with pytest.raises(DuplicateNodeError):
+            op.check(db.index)
+        with pytest.raises(DuplicateNodeError):
+            db._run(op)
+        assert state(db) == before
+
+    @pytest.mark.parametrize(
+        "fields", [{"name": "   "}, {"props": {"when": datetime(2026, 1, 1)}}], ids=["blank-name", "bad-props"]
+    )
+    def test_invalid_node_is_rejected_when_the_record_is_built(self, fields):
+        with pytest.raises(ValidationError):
+            AddNode(node=Node(**{"name": "Acme", "label": "Org", **fields}))
+
+    def test_returns_the_stored_node(self):
+        db = SproutDB()
+        node = db.add_node("Acme", "Org")
+        assert node is db.get_node(node.id)
+
+
+class TestAddEdgeRecord:
+    @pytest.fixture
+    def pair(self):
+        db = SproutDB()
+        return db, db.add_node("A", "P"), db.add_node("B", "P")
+
+    def test_id_comes_from_the_database_namespace(self, pair):
+        db, a, b = pair
+        edge = db.add_edge(a.id, b.id, "r")
+        assert edge.id == edge_id(db._namespace, a.id, "r", b.id)
+
+    def test_record_keeps_the_namespaced_id(self, pair):
+        """Replay has no namespace of its own, so the id has to travel in the record."""
+        db, a, b = pair
+        edge = db.add_edge(a.id, b.id, "r")
+        twin = SproutDB()  # a different namespace
+        for node in (a, b):
+            twin._run(AddNode(node=Node(id=node.id, name=node.name, label=node.label)))
+        twin._run(adapter.validate_json(AddEdge(edge=edge).model_dump_json()))
+        assert twin.get_edge(a.id, "r", b.id).id == edge.id
+
+    @pytest.mark.parametrize("missing", ["src", "dst"])
+    def test_missing_endpoint_fails_in_check_and_changes_nothing(self, pair, missing):
+        db, a, b = pair
+        ghost = uuid4()
+        src, dst = (ghost, b.id) if missing == "src" else (a.id, ghost)
+        before = state(db)
+        op = AddEdge(edge=Edge(src_id=src, dst_id=dst, relation_type="r"))
+        with pytest.raises(NodeNotFoundError) as exc:
+            op.check(db.index)
+        assert exc.value.node_id == ghost
+        with pytest.raises(NodeNotFoundError):
+            db.add_edge(src, dst, "r")
+        assert state(db) == before
+
+    def test_existing_edge_returns_the_stored_edge_with_merged_props(self, pair):
+        """Regression guard: apply must return what the index stored, not the incoming edge."""
+        db, a, b = pair
+        first = db.add_edge(a.id, b.id, "r", {"chunk_ids": [1]})
+        again = db.add_edge(a.id, b.id, "r", {"chunk_ids": [2]})
+        assert again is first is db.get_edge(a.id, "r", b.id)
+        assert again.props == {"chunk_ids": [1, 2]}
+
+    def test_invalid_props_are_rejected_when_the_record_is_built(self, pair):
+        db, a, b = pair
+        with pytest.raises(ValidationError):
+            AddEdge(edge=Edge(src_id=a.id, dst_id=b.id, relation_type="r", props={"x": {1, 2}}))
+
+
+class TestMergeNodeRecord:
+    def test_record_carries_the_resolved_id(self):
+        """Replay must not re-resolve names: the id decides which node is merged."""
+        db = SproutDB()
+        first = db.merge_node("Acme", "Org")
+        db.add_node("acme", "Org")  # now the name alone is ambiguous
+        record = MergeNode(node=Node(id=first.id, name="ACME", label="Org", props={"x": 1}))
+        merged = db._run(adapter.validate_json(record.model_dump_json()))
+        assert merged is first and first.props == {"x": 1}
+
+    def test_unknown_id_creates_the_node_with_that_id(self):
+        db = SproutDB()
+        node_id = uuid4()
+        created = db._run(MergeNode(node=Node(id=node_id, name="Acme", label="Org", props={"x": 1})))
+        assert created.id == node_id and db.get_node(node_id) is created
+        assert db.find_node("acme") is created
+
+    def test_merge_keeps_the_stored_name_and_label(self):
+        db = SproutDB()
+        first = db.merge_node("Acme Corp", "Org")
+        db._run(MergeNode(node=Node(id=first.id, name="acme corp", label="Org")))
+        assert db.get_node(first.id).name == "Acme Corp"
+        assert db.find_nodes("acme corp") == [first]
+
+    def test_check_does_not_change_anything(self):
+        db = SproutDB()
+        first = db.merge_node("Acme", "Org", {"founded": 2015})
+        before = state(db)
+        MergeNode(node=Node(id=first.id, name="Acme", label="Org", props={"founded": 2016})).check(db.index)
+        MergeNode(node=Node(name="New", label="Org")).check(db.index)
+        assert state(db) == before
+
+
+class TestRemoveRecords:
+    @pytest.fixture
+    def trio(self):
+        db = SproutDB()
+        a, b, c = db.add_node("A", "P"), db.add_node("B", "P"), db.add_node("C", "P")
+        db.add_edge(a.id, b.id, "r")
+        db.add_edge(c.id, a.id, "r")
+        return db, a, b, c
+
+    def test_missing_node_fails_in_check_and_changes_nothing(self, trio):
+        db, *_ = trio
+        before = state(db)
+        ghost = uuid4()
+        op = RemoveNode(target=NodeReference(node_id=ghost))
+        with pytest.raises(NodeNotFoundError) as exc:
+            op.check(db.index)
+        assert exc.value.node_id == ghost
+        with pytest.raises(NodeNotFoundError):
+            db.remove_node(ghost)
+        assert state(db) == before
+
+    @pytest.mark.parametrize("missing", ["src", "dst"])
+    def test_missing_endpoint_fails_in_check_and_names_it(self, trio, missing):
+        db, a, b, _ = trio
+        ghost = uuid4()
+        src, dst = (ghost, b.id) if missing == "src" else (a.id, ghost)
+        before = state(db)
+        op = RemoveEdge(target=EdgeReference(src_id=src, relation_type="r", dst_id=dst))
+        with pytest.raises(NodeNotFoundError) as exc:
+            op.check(db.index)
+        assert exc.value.node_id == ghost
+        assert state(db) == before
+
+    def test_missing_relation_fails_in_check(self, trio):
+        db, a, b, _ = trio
+        before = state(db)
+        with pytest.raises(EdgeNotFoundError):
+            RemoveEdge(target=EdgeReference(src_id=a.id, relation_type="nope", dst_id=b.id)).check(db.index)
+        with pytest.raises(EdgeNotFoundError):
+            RemoveEdge(target=EdgeReference(src_id=b.id, relation_type="r", dst_id=a.id)).check(db.index)  # reversed
+        assert state(db) == before
+
+    def test_one_record_removes_the_whole_cascade(self, trio):
+        """Only RemoveNode is logged; replay must reach the same graph without separate edge records."""
+        db, a, b, c = trio
+        db._run(RemoveNode(target=NodeReference(node_id=a.id)))
+        assert db.list_edges() == []
+        assert {n.id for n in db.list_nodes()} == {b.id, c.id}
+
+    def test_target_kind_is_fixed(self):
+        """A node removal can't be given an edge reference, and the reverse."""
+        with pytest.raises(ValidationError):
+            RemoveNode(target=EDGE)
+        with pytest.raises(ValidationError):
+            RemoveEdge(target=NODE)
+
+    def test_edge_reference_key(self):
+        assert EDGE.key() == (EDGE.src_id, EDGE.relation_type, EDGE.dst_id)
+
+
+class TestSetPropRecord:
+    @pytest.mark.parametrize(
+        "value", [datetime(2026, 1, 1), {1, 2}, float("inf"), {1: "x"}], ids=["datetime", "set", "inf", "int-key"]
+    )
+    def test_invalid_value_is_rejected_when_the_record_is_built(self, value):
+        with pytest.raises(ValidationError):
+            SetProp(target=NODE, path=("x",), value=value)
+
+    def test_pin_defaults_to_true(self):
+        assert SetProp(target=NODE, path=("x",), value=1).pin is True
+
+    def test_bad_path_fails_in_check_and_changes_nothing(self):
+        """A level that isn't a dict must raise before logging, not in apply."""
+        db = SproutDB()
+        node = db.add_node("A", "P", {"founded": 2015})
+        before = storage_state(db.store)
+        with pytest.raises(TypeError):
+            db.set_node_prop(node.id, ("founded", "year"), 1)
+        op = SetProp(target=NodeReference(node_id=node.id), path=("founded", "year"), value=1)
+        with pytest.raises(TypeError):
+            op.check(db.index)
+        assert storage_state(db.store) == before
+
+    def test_invalid_value_reaches_no_storage(self):
+        db = SproutDB()
+        node = db.add_node("A", "P", {"age": 30})
+        with pytest.raises(ValidationError):
+            db.set_node_prop(node.id, "when", datetime(2026, 1, 1))
+        assert db.get_node(node.id).props == {"age": 30}
+        assert db.store._node_pins[node.id] == set()
 
 
 class TestUpdatePropsRecord:
@@ -110,34 +342,99 @@ def graph():
     b = db.add_node("Bob", "Person")
     db.add_edge(b.id, a.id, "works_at", {"since": 2019})
     db.set_edge_prop(b.id, "works_at", a.id, "since", 2020)
+    db.add_edge(a.id, b.id, "manages", {"chunk_ids": [5]})  # outgoing from a
+    db.add_edge(b.id, a.id, "reports_to")  # parallel relation b -> a
+    db.add_edge(a.id, a.id, "owns")  # self-loop
     return db, a, b
 
 
 REPLAY_CASES = {
+    "merge_node-existing-votes-and-pins": (
+        lambda db, a, b: db.merge_node(" ACME", "Org", {"founded": 2016, "chunk_ids": [9], "address": {"zip": "1"}}),
+        lambda a, b, node: MergeNode(
+            node=Node(
+                id=node.id,
+                name=" ACME",
+                label="Org",
+                props={"founded": 2016, "chunk_ids": [9], "address": {"zip": "1"}},
+            )
+        ),
+    ),
+    "merge_node-new": (
+        lambda db, a, b: db.merge_node("Acme", "Product", {"sku": "X1"}),  # same name, other label
+        lambda a, b, node: MergeNode(node=Node(id=node.id, name="Acme", label="Product", props={"sku": "X1"})),
+    ),
+    "remove_node-with-edges-both-ways-and-self-loop": (
+        lambda db, a, b: db.remove_node(a.id),
+        lambda a, b, *_: RemoveNode(target=NodeReference(node_id=a.id)),
+    ),
+    "remove_edge-keeps-parallel-relation": (
+        lambda db, a, b: db.remove_edge(b.id, "works_at", a.id),
+        lambda a, b, *_: RemoveEdge(target=EdgeReference(src_id=b.id, relation_type="works_at", dst_id=a.id)),
+    ),
+    "add_node": (
+        lambda db, a, b: db.add_node("Carol", "Person", {"age": 30, "chunk_ids": [3]}),
+        lambda a, b, node: AddNode(
+            node=Node(id=node.id, name="Carol", label="Person", props={"age": 30, "chunk_ids": [3]})
+        ),
+    ),
+    "add_edge-new": (
+        lambda db, a, b: db.add_edge(a.id, b.id, "employs", {"since": 2019, "chunk_ids": [4]}),
+        lambda a, b, edge: AddEdge(
+            edge=Edge(
+                id=edge.id, src_id=a.id, dst_id=b.id, relation_type="employs", props={"since": 2019, "chunk_ids": [4]}
+            )
+        ),
+    ),
+    "add_edge-existing-merges": (
+        lambda db, a, b: db.add_edge(b.id, a.id, "works_at", {"since": 2021, "role": "eng"}),
+        lambda a, b, edge: AddEdge(
+            edge=Edge(
+                id=edge.id, src_id=b.id, dst_id=a.id, relation_type="works_at", props={"since": 2021, "role": "eng"}
+            )
+        ),
+    ),
+    "set_prop-node-pinned": (
+        lambda db, a, b: db.set_node_prop(a.id, ("address", "zip"), "94105"),
+        lambda a, b, *_: SetProp(target=NodeReference(node_id=a.id), path=("address", "zip"), value="94105"),
+    ),
+    "set_prop-node-unpinned-overwrites-voted": (
+        lambda db, a, b: db.set_node_prop(a.id, "chunk_ids", [9], pin=False),
+        lambda a, b, *_: SetProp(target=NodeReference(node_id=a.id), path=("chunk_ids",), value=[9], pin=False),
+    ),
+    "set_prop-edge-new-nested": (
+        lambda db, a, b: db.set_edge_prop(b.id, "works_at", a.id, ("meta", "source"), "hr", pin=False),
+        lambda a, b, *_: SetProp(
+            target=EdgeReference(src_id=b.id, relation_type="works_at", dst_id=a.id),
+            path=("meta", "source"),
+            value="hr",
+            pin=False,
+        ),
+    ),
     "update_props-node": (
         lambda db, a, b: db.update_node_props(a.id, {"address": {"zip": "94105"}, "chunk_ids": [7], "tier": 2}),
-        lambda a, b: UpdateProps(
+        lambda a, b, *_: UpdateProps(
             target=NodeReference(node_id=a.id), props={"address": {"zip": "94105"}, "chunk_ids": [7], "tier": 2}
         ),
     ),
     "update_props-edge": (
         lambda db, a, b: db.update_edge_props(b.id, "works_at", a.id, {"since": 2018, "role": "eng"}),
-        lambda a, b: UpdateProps(
+        lambda a, b, *_: UpdateProps(
             target=EdgeReference(src_id=b.id, relation_type="works_at", dst_id=a.id),
             props={"since": 2018, "role": "eng"},
         ),
     ),
     "pin_prop-node": (
         lambda db, a, b: db.pin_node_prop(a.id, ("address", "city")),
-        lambda a, b: PinProp(target=NodeReference(node_id=a.id), path=("address", "city")),
+        lambda a, b, *_: PinProp(target=NodeReference(node_id=a.id), path=("address", "city")),
     ),
     "unpin_prop-node-revote": (
         lambda db, a, b: db.unpin_node_prop(a.id, "founded", revote=True),
-        lambda a, b: UnpinProp(target=NodeReference(node_id=a.id), path=("founded",), revote=True),
+        lambda a, b, *_: UnpinProp(target=NodeReference(node_id=a.id), path=("founded",), revote=True),
     ),
     "unpin_prop-edge": (
         lambda db, a, b: db.unpin_edge_prop(b.id, "works_at", a.id, "since"),
-        lambda a, b: UnpinProp(
+        lambda a, b, *_: UnpinProp(
             target=EdgeReference(src_id=b.id, relation_type="works_at", dst_id=a.id), path=("since",)
         ),
     ),
@@ -155,7 +452,8 @@ class TestReplay:
         call, build = REPLAY_CASES[case]
         twin = twin_of(db)
 
-        call(db, a, b)
-        twin._run(adapter.validate_json(build(a, b).model_dump_json()))
+        result = call(db, a, b)
+        twin._run(adapter.validate_json(build(a, b, result).model_dump_json()))
 
         assert storage_state(twin.store) == storage_state(db.store)
+        assert index_state(twin.index) == index_state(db.index)

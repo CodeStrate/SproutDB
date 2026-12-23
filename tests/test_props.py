@@ -81,6 +81,21 @@ class TestUpdateNodeProps:
 
 
 class TestSetNodeProp:
+    def test_pin_false_sets_without_pinning(self, follows):
+        db, alice, _ = follows
+        db.set_node_prop(alice.id, "age", 31, pin=False)
+        assert db.get_node(alice.id).props["age"] == 31
+        assert db.store._node_pins[alice.id] == set()
+        for _ in range(2):
+            db.update_node_props(alice.id, {"age": 30})  # votes can replace an unpinned set
+        assert db.get_node(alice.id).props["age"] == 30
+
+    def test_pin_false_on_an_edge(self, follows):
+        db, alice, bob = follows
+        db.set_edge_prop(alice.id, "follows", bob.id, "weight", 5, pin=False)
+        assert db.get_edge(alice.id, "follows", bob.id).props["weight"] == 5
+        assert db.store._edge_pins[(alice.id, "follows", bob.id)] == set()
+
     def test_string_path_sets_a_top_level_key(self, follows):
         db, alice, _ = follows
         assert db.set_node_prop(alice.id, "age", 40).props["age"] == 40
