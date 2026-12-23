@@ -3,8 +3,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
-from sproutdb.graph import Edge, GraphIndex, Node
-from sproutdb.utils import PropPath, VoteCounts, prepare_pin, prepare_unpin
+from sproutdb.graph import Edge, GraphIndex, Node, Props
+from sproutdb.utils import PropPath, VoteCounts, prepare_pin, prepare_unpin, merge_props
 
 
 class NodeReference(BaseModel):
@@ -41,10 +41,24 @@ class Operation(BaseModel):
     def apply(self, index: GraphIndex, prepared_op: Any) -> Any:
         raise NotImplementedError
 
-
-class UnpinProp(Operation):
-    op: Literal["unpin_prop"] = "unpin_prop"
+class PropOperation(Operation):
     target: OperationTarget
+
+class UpdateProps(PropOperation):
+    op: Literal["update_props"] = "update_props"
+    props: Props
+
+    def check(self, index):
+        t, pins, counts = self.target.find(index)
+        return t, pins, counts
+
+    def apply(self, index, prepared_op):
+        t, pins, counts = prepared_op
+        t.props = merge_props(t.props, self.props, counts, pins)
+
+
+class UnpinProp(PropOperation):
+    op: Literal["unpin_prop"] = "unpin_prop"
     path: PropPath
     revote: bool = False
 
@@ -61,9 +75,8 @@ class UnpinProp(Operation):
         return below
 
 
-class PinProp(Operation):
+class PinProp(PropOperation):
     op: Literal["pin_prop"] = "pin_prop"
-    target: OperationTarget
     path: PropPath
 
     def check(self, index):
@@ -77,4 +90,4 @@ class PinProp(Operation):
         return already_pinned
 
 
-AnyOperation = Annotated[Union[PinProp, UnpinProp], Field(discriminator="op")]
+AnyOperation = Annotated[Union[UpdateProps, PinProp, UnpinProp], Field(discriminator="op")]

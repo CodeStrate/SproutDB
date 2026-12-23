@@ -57,15 +57,6 @@ class EdgeOperations:
                 edges.append(self.index.get_edge((src_id, relation_type, dst_id)))
         return edges
 
-    def update_edge_props(self, src_id: UUID, relation_type: str, dst_id: UUID, props: dict) -> Edge:
-        """Merge props into the edge by the usual rules and return the stored edge.
-        Missing endpoints raise NodeNotFoundError, a missing edge EdgeNotFoundError.
-        """
-        self.store._require_endpoints(src_id, dst_id)
-        key = (src_id, relation_type, dst_id)
-        self.store._update_edge_props(key, props)
-        return self.store._find_edge(key)
-
     def set_edge_prop(self, src_id: UUID, relation_type: str, dst_id: UUID, path: str | PropPath, value: Any) -> Edge:
         """Replace and pin the value at path on the edge, then return the stored edge.
         Missing endpoints raise NodeNotFoundError, a missing edge EdgeNotFoundError.

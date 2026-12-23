@@ -18,7 +18,7 @@ from sproutdb.traversal import GraphTraversal
 from sproutdb.utils import PropPath, as_prop_path, load_or_create_namespace
 
 from .edge_ops import EdgeOperations
-from .mutations import EdgeReference, NodeReference, Operation, PinProp, UnpinProp
+from .mutations import EdgeReference, NodeReference, Operation, PinProp, UnpinProp, UpdateProps
 from .node_ops import NodeOperations
 
 
@@ -136,7 +136,8 @@ class SproutDB:
         return self._node_ops.merge_node(name, label, props)
 
     def update_node_props(self, node_id: UUID, props: dict) -> Node:
-        return self._node_ops.update_node_props(node_id, props)
+        self._run(UpdateProps(target=NodeReference(node_id=node_id), props=props))
+        return self.get_node(node_id)
 
     def set_node_prop(self, node_id: UUID, path: str | PropPath, value: Any) -> Node:
         return self._node_ops.set_node_prop(node_id, path, value)
@@ -187,7 +188,9 @@ class SproutDB:
         return self._edge_ops.get_edges_by_relation_type(relation_type)
 
     def update_edge_props(self, src_id: UUID, relation_type: str, dst_id: UUID, props: dict) -> Edge:
-        return self._edge_ops.update_edge_props(src_id, relation_type, dst_id, props)
+        target = EdgeReference(src_id=src_id, relation_type=relation_type, dst_id=dst_id)
+        self._run(UpdateProps(target=target, props=props))
+        return self.get_edge(src_id, relation_type, dst_id)
 
     def pin_edge_prop(self, src_id: UUID, relation_type: str, dst_id: UUID, path: str | PropPath) -> Edge:
         prop_path = as_prop_path(path)

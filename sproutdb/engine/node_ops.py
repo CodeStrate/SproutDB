@@ -76,11 +76,6 @@ class NodeOperations:
         else:
             raise AmbiguousNodeNameError(name, node_candidates)
 
-    def update_node_props(self, node_id: UUID, props: dict) -> Node:
-        """Merge props into the node by the usual rules and return the stored node."""
-        self.store._update_node_props(node_id, props)
-        return self.store._find_node(node_id)
-
     def set_node_prop(self, node_id: UUID, path: str | PropPath, value: Any) -> Node:
         """Replace and pin the value at path, then return the stored node."""
         self.store._set_node_prop(node_id, as_prop_path(path), value)
