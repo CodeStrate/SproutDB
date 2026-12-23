@@ -17,6 +17,14 @@ def as_prop_path(path: str | PropPath) -> PropPath:
     return path
 
 
+def pinned_below(pins: set[PropPath], path: PropPath) -> list[PropPath]:
+    pb = []
+    for p in pins:
+        if len(p) > len(path) and p[: len(path)] == path:
+            pb.append(p)
+    return sorted(pb)
+
+
 # count a vote
 def _count_vote(counts: VoteCounts, path: PropPath, value: Any) -> None:
     """Record one vote for value at path, keyed by its JSON so equal values count together."""
@@ -163,7 +171,7 @@ def prepare_pin(props: dict, pins: set[PropPath], path: PropPath) -> bool:
 def prepare_unpin(
     props: dict, pins: set[PropPath], counts: VoteCounts, path: PropPath, revote: bool = False
 ) -> tuple[dict | None, list[PropPath]]:
-    below = sorted([p for p in pins if len(p) > len(path) and p[: len(path)] == path])
+    below = pinned_below(pins, path)
 
     if path not in pins:
         raise PropNotPinnedError(path, below)

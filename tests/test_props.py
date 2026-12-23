@@ -14,6 +14,7 @@ from sproutdb import (
     PinsRemainingWarning,
     PropNotFoundError,
     PropNotPinnedError,
+    PropPinnedError,
     SproutDB,
     SproutDBError,
     SproutDBWarning,
@@ -149,6 +150,74 @@ class TestEdgeProps:
         db, alice, bob = follows
         with pytest.raises(EdgeNotFoundError):
             db.set_edge_prop(alice.id, "blocks", bob.id, "x", 1)
+
+
+class TestSetOverPinnedChildren:
+    @pytest.fixture
+    def nested(self, db):
+        node = db.add_node("Acme", "Org", {"address": {"city": "SF", "zip": "94105"}})
+        db.set_node_prop(node.id, ("address", "city"), "SF")  # pin a child
+        return db, node
+
+    @pytest.mark.parametrize("value", ["flat string", {"street": "Main"}, None], ids=["scalar", "dict", "none"])
+    @pytest.mark.parametrize("pin", [True, False])
+    def test_replacing_a_parent_raises_and_changes_nothing(self, nested, value, pin):
+        """Regression: set replaced the parent and left ('address', 'city') pinned to a path that no
+        longer existed; unpin(revote=True) then failed with a raw TypeError."""
+        db, node = nested
+        before = storage_state(db.store), index_state(db.index)
+        with pytest.raises(PropPinnedError) as exc:
+            db.set_node_prop(node.id, "address", value, pin=pin)
+        assert exc.value.path == ("address",)
+        assert exc.value.pinned_below == [("address", "city")]
+        assert (storage_state(db.store), index_state(db.index)) == before
+
+    def test_error_types_and_message(self, nested):
+        db, node = nested
+        db.set_node_prop(node.id, ("address", "zip"), "94105")
+        db.set_node_prop(node.id, ("address", "geo", "lat"), 37.7)
+        with pytest.raises(PropPinnedError) as exc:
+            db.set_node_prop(node.id, "address", "x")
+        assert isinstance(exc.value, SproutDBError) and isinstance(exc.value, ValueError)
+        assert str(exc.value) == (
+            "Can't replace ('address',): Pinned below it: ('address', 'city'), ('address', 'geo', 'lat'), "
+            "and 1 more; unpin these first."
+        )
+
+    def test_unpinning_the_children_first_allows_it(self, nested):
+        db, node = nested
+        db.unpin_node_prop(node.id, ("address", "city"))
+        db.set_node_prop(node.id, "address", "flat string")
+        assert db.get_node(node.id).props["address"] == "flat string"
+
+    def test_setting_the_pinned_path_itself_still_works(self, nested):
+        db, node = nested
+        db.set_node_prop(node.id, ("address", "city"), "Oakland")
+        assert db.get_node(node.id).props["address"]["city"] == "Oakland"
+
+    def test_setting_a_sibling_still_works(self, nested):
+        db, node = nested
+        db.set_node_prop(node.id, ("address", "zip"), "94612")
+        assert db.get_node(node.id).props["address"] == {"city": "SF", "zip": "94612"}
+
+    def test_setting_inside_a_pinned_dict_still_works(self, db):
+        node = db.add_node("Acme", "Org", {"address": {"city": "SF"}})
+        db.pin_node_prop(node.id, "address")
+        db.set_node_prop(node.id, ("address", "city"), "Oakland")
+        assert db.get_node(node.id).props["address"] == {"city": "Oakland"}
+
+    def test_a_sibling_with_a_shared_prefix_does_not_block(self, db):
+        node = db.add_node("Acme", "Org")
+        db.set_node_prop(node.id, "address2", "x")
+        db.set_node_prop(node.id, "address", "y")
+        assert db.get_node(node.id).props == {"address2": "x", "address": "y"}
+
+    def test_edges_follow_the_same_rule(self, follows):
+        db, alice, bob = follows
+        db.set_edge_prop(alice.id, "follows", bob.id, ("meta", "source"), "hr")
+        with pytest.raises(PropPinnedError):
+            db.set_edge_prop(alice.id, "follows", bob.id, "meta", "flat")
+        assert db.get_edge(alice.id, "follows", bob.id).props["meta"] == {"source": "hr"}
 
 
 # ---- pin ----

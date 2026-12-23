@@ -3,9 +3,9 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
-from sproutdb.exceptions import DuplicateNodeError
+from sproutdb.exceptions import DuplicateNodeError, LabelMismatchError, PropPinnedError
 from sproutdb.graph import Edge, EdgeKey, GraphIndex, Node, Props, StrictJson
-from sproutdb.utils import PropPath, VoteCounts, merge_props, prepare_pin, prepare_unpin, set_prop_at
+from sproutdb.utils import PropPath, VoteCounts, merge_props, pinned_below, prepare_pin, prepare_unpin, set_prop_at
 
 
 class NodeReference(BaseModel):
@@ -67,6 +67,8 @@ class MergeNode(Operation):
     def check(self, index):
         if self.node.id in index.store._nodes:
             n, pins, counts = NodeReference(node_id=self.node.id).find(index)
+            if self.node.label != n.label:
+                raise LabelMismatchError(node_id=self.node.id, expected_label=self.node.label, found_label=n.label)
             return n, pins, counts
         else:
             return None
@@ -132,6 +134,9 @@ class SetProp(PropOperation):
 
     def check(self, index):
         t, pins, _ = self.target.find(index)
+        below = pinned_below(pins, self.path)
+        if below:
+            raise PropPinnedError(self.path, below)
         return t, pins, set_prop_at(t.props, self.path, self.value)
 
     def apply(self, index, prepared_op):

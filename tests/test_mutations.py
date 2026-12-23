@@ -14,7 +14,15 @@ from uuid import uuid4
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
-from sproutdb import DuplicateNodeError, EdgeNotFoundError, NodeNotFoundError, SproutDB
+from sproutdb import (
+    DuplicateNodeError,
+    EdgeNotFoundError,
+    LabelMismatchError,
+    NodeNotFoundError,
+    PropPinnedError,
+    SproutDB,
+    SproutDBError,
+)
 from sproutdb.engine.mutations import (
     AddEdge,
     AddNode,
@@ -196,6 +204,39 @@ class TestMergeNodeRecord:
         assert db.get_node(first.id).name == "Acme Corp"
         assert db.find_nodes("acme corp") == [first]
 
+    def test_label_mismatch_fails_in_check_and_changes_nothing(self):
+        db = SproutDB()
+        stored = db.merge_node("Mercury", "Planet", {"moons": 0})
+        before = state(db)
+        op = MergeNode(node=Node(id=stored.id, name="Mercury", label="Element", props={"moons": 1}))
+        with pytest.raises(LabelMismatchError) as exc:
+            op.check(db.index)
+        with pytest.raises(LabelMismatchError):
+            db._run(op)
+        assert state(db) == before
+        err = exc.value
+        assert err.node_id == stored.id
+        assert err.found_label == "Planet"  # what the stored node has
+        assert err.expected_label == "Element"  # what the record says
+        assert str(err) == f"Node {stored.id} has label 'Planet', expected label from record: 'Element'"
+
+    def test_label_mismatch_is_not_a_missing_node(self):
+        """Code that catches KeyError for a missing node must not swallow a corrupt record."""
+        db = SproutDB()
+        stored = db.merge_node("Mercury", "Planet")
+        op = MergeNode(node=Node(id=stored.id, name="Mercury", label="Element"))
+        with pytest.raises(LabelMismatchError) as exc:
+            op.check(db.index)
+        assert isinstance(exc.value, SproutDBError) and isinstance(exc.value, ValueError)
+        assert not isinstance(exc.value, (KeyError, NodeNotFoundError))
+
+    def test_facade_never_produces_a_mismatch(self):
+        db = SproutDB()
+        planet = db.merge_node("Mercury", "Planet")
+        element = db.merge_node("mercury", "Element")
+        assert element.id != planet.id
+        assert {n.label for n in db.find_nodes("MERCURY")} == {"Planet", "Element"}
+
     def test_check_does_not_change_anything(self):
         db = SproutDB()
         first = db.merge_node("Acme", "Org", {"founded": 2015})
@@ -287,6 +328,14 @@ class TestSetPropRecord:
         with pytest.raises(TypeError):
             op.check(db.index)
         assert storage_state(db.store) == before
+
+    def test_pinned_children_fail_in_check_before_logging(self):
+        db = SproutDB()
+        node = db.add_node("A", "P", {"address": {"city": "SF"}})
+        db.set_node_prop(node.id, ("address", "city"), "SF")
+        op = SetProp(target=NodeReference(node_id=node.id), path=("address",), value="flat")
+        with pytest.raises(PropPinnedError):
+            op.check(db.index)
 
     def test_invalid_value_reaches_no_storage(self):
         db = SproutDB()

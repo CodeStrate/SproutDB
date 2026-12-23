@@ -9,6 +9,13 @@ if TYPE_CHECKING:
     from sproutdb.utils import PropPath
 
 
+def _clip_preview(items: list[str], limit: int = 2):
+    preview = ", ".join(items[:limit])
+    remaining = len(items) - limit
+    suffix = f", and {remaining} more" if remaining > 0 else ""
+    return preview + suffix
+
+
 class SproutDBWarning(UserWarning):
     """Base Class for SproutDB Warnings. Filter them through `warnings`."""
 
@@ -19,10 +26,8 @@ class PinsRemainingWarning(SproutDBWarning):
     def __init__(self, path: PropPath, pinned_below: list[PropPath]):
         self.path = path
         self.pinned_below = pinned_below
-        preview = ", ".join(repr(p) for p in self.pinned_below[:2])
-        remaining = len(self.pinned_below) - 2
-        suffix = f", and {remaining} more" if remaining > 0 else ""
-        message = f"Unpinned path {path!r} but {preview}{suffix} is still pinned below it; merges can't replace {path!r} until those paths are unpinned too."
+        preview = _clip_preview([repr(p) for p in self.pinned_below])
+        message = f"Unpinned path {path!r} but still pinned below it: {preview}; merges can't replace {path!r} until those paths are unpinned too."
         super().__init__(message)
 
 
@@ -46,6 +51,14 @@ class NodeNotFoundError(SproutDBError, KeyError):
         super().__init__(f"No node found with {identifier}")
 
 
+class LabelMismatchError(SproutDBError, ValueError):
+    def __init__(self, node_id: UUID, expected_label: str, found_label: str):
+        self.node_id = node_id
+        self.expected_label = expected_label
+        self.found_label = found_label
+        super().__init__(f"Node {node_id} has label {found_label!r}, expected label from record: {expected_label!r}")
+
+
 class EdgeNotFoundError(SproutDBError, KeyError):
     def __init__(self, src_id: UUID | None, relation_type: str | None, dst_id: UUID | None):
         self.src_id = src_id
@@ -59,12 +72,9 @@ class AmbiguousNodeNameError(SproutDBError):
         self.name = name
         self.matches = matches
         # create a small preview so performance doesn't slog on large Node numbers
-        preview = ", ".join(str(n.id) for n in matches[:2])
-        remaining = len(matches) - 2
-        # no suffix if only 2 matches
-        suffix = f", and {remaining} more" if remaining > 0 else ""
+        preview = _clip_preview([str(n.id) for n in matches], limit=2)
         # !r includes quotes via repr(), so "'Alice'" instead of just "Alice"
-        super().__init__(f"{len(matches)} nodes named {name!r}: {preview}{suffix}")
+        super().__init__(f"{len(matches)} nodes named {name!r}: {preview}")
 
 
 class DuplicateNodeError(SproutDBError, ValueError):
@@ -110,6 +120,15 @@ class StorageNotEmptyError(SproutDBError, RuntimeError):
         super().__init__(f"Snapshot cannot be restored. Storage is not empty: {count} Nodes in storage.")
 
 
+class PropPinnedError(SproutDBError, ValueError):
+    def __init__(self, path: PropPath, pinned_below: list[PropPath]):
+        self.path = path
+        self.pinned_below = pinned_below or []
+        preview = _clip_preview([repr(p) for p in self.pinned_below])
+        message = f"Can't replace {path!r}: Pinned below it: {preview}; unpin these first."
+        super().__init__(message)
+
+
 class PropNotPinnedError(SproutDBError, KeyError):
     def __init__(self, path: PropPath, pinned_below: list[PropPath] | None = None):
         self.path = path
@@ -117,10 +136,8 @@ class PropNotPinnedError(SproutDBError, KeyError):
         # same idea as AmbiguousNode
         message = f"Prop path {path!r} is not pinned."
         if self.pinned_below:
-            preview = ", ".join(repr(p) for p in self.pinned_below[:2])
-            remaining = len(self.pinned_below) - 2
-            suffix = f", and {remaining} more" if remaining > 0 else ""
-            message = f"Prop path {path!r} is not pinned; pinned below it: {preview}{suffix}"
+            preview = _clip_preview([repr(p) for p in self.pinned_below])
+            message = f"Prop path {path!r} is not pinned; pinned below it: {preview}"
         super().__init__(message)
 
 
