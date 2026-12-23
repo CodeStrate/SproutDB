@@ -9,7 +9,21 @@ if TYPE_CHECKING:
     from sproutdb.utils import PropPath
 
 
-class SproutDBWarning(UserWarning): ...
+class SproutDBWarning(UserWarning):
+    """Base Class for SproutDB Warnings. Filter them through `warnings`."""
+
+    ...
+
+
+class PinsRemainingWarning(SproutDBWarning):
+    def __init__(self, path: PropPath, pinned_below: list[PropPath]):
+        self.path = path
+        self.pinned_below = pinned_below
+        preview = ", ".join(repr(p) for p in self.pinned_below[:2])
+        remaining = len(self.pinned_below) - 2
+        suffix = f", and {remaining} more" if remaining > 0 else ""
+        message = f"Unpinned path {path!r} but {preview}{suffix} is still pinned below it; merges can't replace {path!r} until those paths are unpinned too."
+        super().__init__(message)
 
 
 class SproutDBError(Exception):

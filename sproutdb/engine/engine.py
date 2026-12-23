@@ -1,14 +1,23 @@
 import os
+import warnings
 from typing import Any, Literal
 from uuid import UUID, uuid4
 
-from sproutdb.exceptions import DuplicateEdgeError, DuplicateNodeError, NodeNotFoundError, SnapshotError
+from sproutdb.exceptions import (
+    DuplicateEdgeError,
+    DuplicateNodeError,
+    NodeNotFoundError,
+    PinsRemainingWarning,
+    SnapshotError,
+    SproutDBWarning,
+)
 from sproutdb.graph import Edge, GraphIndex, GraphStorage, Node, SubGraph
 from sproutdb.persistence import EdgeRecord, NodeRecord, Snapshot, read_snapshot, write_snapshot
 from sproutdb.traversal import GraphTraversal
-from sproutdb.utils import PropPath, load_or_create_namespace
+from sproutdb.utils import PropPath, as_prop_path, load_or_create_namespace
 
 from .edge_ops import EdgeOperations
+from .mutations import EdgeReference, NodeReference, Operation, UnpinProp
 from .node_ops import NodeOperations
 
 
@@ -90,6 +99,13 @@ class SproutDB:
         if exc_type is None:
             self.close()
 
+    # run mutations helper
+    def _run(self, operation: Operation):
+        prepared_op = operation.check(self.index)
+        # TODO: WAL append (seq, op) here.
+        # No failed checks are logged; neither apply must raise once the WAL record is written
+        return operation.apply(self.index, prepared_op)
+
     # -- node operations --
     def add_node(self, name: str, label: str, props: dict | None = None) -> Node:
         return self._node_ops.add_node(name, label, props)
@@ -124,6 +140,13 @@ class SproutDB:
     def set_node_prop(self, node_id: UUID, path: str | PropPath, value: Any) -> Node:
         return self._node_ops.set_node_prop(node_id, path, value)
 
+    def unpin_node_prop(self, node_id: UUID, path: str | PropPath, revote: bool = False) -> Node:
+        prop_path = as_prop_path(path)
+        below = self._run(UnpinProp(target=NodeReference(node_id=node_id), path=prop_path, revote=revote))
+        if below:
+            warnings.warn(PinsRemainingWarning(prop_path, below), SproutDBWarning, stacklevel=2)
+        return self.get_node(node_id)
+
     def remove_node(self, node_id: UUID) -> None:
         self._node_ops.remove_node(node_id)
 
@@ -157,6 +180,21 @@ class SproutDB:
 
     def update_edge_props(self, src_id: UUID, relation_type: str, dst_id: UUID, props: dict) -> Edge:
         return self._edge_ops.update_edge_props(src_id, relation_type, dst_id, props)
+
+    def unpin_edge_prop(
+        self, src_id: UUID, relation_type: str, dst_id: UUID, path: str | PropPath, revote: bool = False
+    ) -> Edge:
+        prop_path = as_prop_path(path)
+        below = self._run(
+            UnpinProp(
+                target=EdgeReference(src_id=src_id, relation_type=relation_type, dst_id=dst_id),
+                path=prop_path,
+                revote=revote,
+            )
+        )
+        if below:
+            warnings.warn(PinsRemainingWarning(prop_path, below), SproutDBWarning, stacklevel=2)
+        return self.get_edge(src_id, relation_type, dst_id)
 
     def set_edge_prop(self, src_id: UUID, relation_type: str, dst_id: UUID, path: str | PropPath, value: Any) -> Edge:
         return self._edge_ops.set_edge_prop(src_id, relation_type, dst_id, path, value)

@@ -3,9 +3,9 @@ from collections import Counter
 from copy import deepcopy
 from typing import Any
 
-from .merge_types import PropPath, VoteCounts
+from sproutdb.exceptions import PropNotPinnedError
 
-## Prop Merge Policy Utility - Merging by majority vote
+from .merge_types import PropPath, VoteCounts
 
 
 def as_prop_path(path: str | PropPath) -> PropPath:
@@ -35,6 +35,9 @@ def _pick_vote_winner(counter: Counter, current_value: Any) -> Any:
 
     winner_key = max(counter, key=counter.get)
     return json.loads(winner_key)
+
+
+## Prop Merge Policy Utility - Merging by majority vote
 
 
 def merge_props(
@@ -108,6 +111,16 @@ def merge_props(
     return current_props
 
 
+def get_prop_at(props: dict, path: PropPath) -> Any:
+    if len(path) == 0:
+        raise ValueError("Props path is empty. Cannot get prop.")
+    current = props
+    for key in path:
+        current = current[key]
+
+    return current
+
+
 def set_prop_at(props: dict, path: PropPath, value: Any) -> dict:
     """Return a copy of props with value set at path, copying each level on the way down and
     creating missing dicts. props itself isn't modified.
@@ -115,7 +128,7 @@ def set_prop_at(props: dict, path: PropPath, value: Any) -> dict:
     Raises ValueError for an empty path and TypeError if a level on the path isn't a dict.
     """
     if len(path) == 0:
-        raise ValueError(f"Props path is empty. Cannot set prop: {value}") from None
+        raise ValueError(f"Props path is empty. Cannot set prop: {value}")
 
     result_props = dict(props)
     current = result_props
@@ -123,7 +136,7 @@ def set_prop_at(props: dict, path: PropPath, value: Any) -> dict:
     for key in path[:-1]:
         child = current.get(key, {})
         if not isinstance(child, dict):
-            raise TypeError(f"Path contains non-dict levels: {child} : {type(child)}") from None
+            raise TypeError(f"Path contains non-dict levels: {child} : {type(child)}")
         child = dict(child)  # copy level
         current[key] = child  # assign
         current = child  # go down the level
@@ -131,3 +144,22 @@ def set_prop_at(props: dict, path: PropPath, value: Any) -> dict:
     # assign value at the last level
     current[path[-1]] = deepcopy(value)
     return result_props
+
+
+def prepare_unpin(
+    props: dict, pins: set[PropPath], counts: VoteCounts, path: PropPath, revote: bool = False
+) -> tuple[dict | None, list[PropPath]]:
+    below = sorted([p for p in pins if len(p) > len(path) and p[: len(path)] == path])
+
+    if path not in pins:
+        raise PropNotPinnedError(path, below)
+    new_props = None
+    if revote:
+        counter = counts.get(path)
+        if counter:
+            current = get_prop_at(props, path)
+            winner = _pick_vote_winner(counter, current)
+            if winner != current:
+                new_props = set_prop_at(props, path, winner)  # value gets revoted
+
+    return new_props, below

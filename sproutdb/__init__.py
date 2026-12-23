@@ -6,8 +6,11 @@ from .exceptions import (
     EdgeNotFoundError,
     NegativeWeightError,
     NodeNotFoundError,
+    PinsRemainingWarning,
+    PropNotPinnedError,
     SnapshotError,
     SproutDBError,
+    SproutDBWarning,
     StorageNotEmptyError,
 )
 from .graph import Edge, Node
