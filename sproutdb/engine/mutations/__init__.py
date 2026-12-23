@@ -1,1 +1,15 @@
-from .mutations import AnyOperation, EdgeReference, NodeReference, Operation, PinProp, UnpinProp, UpdateProps
+from .mutations import (
+    AddEdge,
+    AddNode,
+    AnyOperation,
+    EdgeReference,
+    MergeNode,
+    NodeReference,
+    Operation,
+    PinProp,
+    RemoveEdge,
+    RemoveNode,
+    SetProp,
+    UnpinProp,
+    UpdateProps,
+)

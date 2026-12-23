@@ -3,8 +3,9 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
-from sproutdb.graph import Edge, GraphIndex, Node, Props
-from sproutdb.utils import PropPath, VoteCounts, prepare_pin, prepare_unpin, merge_props
+from sproutdb.exceptions import DuplicateNodeError
+from sproutdb.graph import Edge, EdgeKey, GraphIndex, Node, Props, StrictJson
+from sproutdb.utils import PropPath, VoteCounts, merge_props, prepare_pin, prepare_unpin, set_prop_at
 
 
 class NodeReference(BaseModel):
@@ -23,10 +24,13 @@ class EdgeReference(BaseModel):
     relation_type: str
     dst_id: UUID
 
+    def key(self) -> EdgeKey:
+        return (self.src_id, self.relation_type, self.dst_id)
+
     def find(self, index: GraphIndex) -> tuple[Edge, set[PropPath], VoteCounts]:
         store = index.store
+        key = self.key()
         store._require_endpoints(self.src_id, self.dst_id)
-        key = (self.src_id, self.relation_type, self.dst_id)
         edge = store._find_edge(key)
         return edge, store._edge_pins[key], store._edge_counts[key]
 
@@ -41,8 +45,101 @@ class Operation(BaseModel):
     def apply(self, index: GraphIndex, prepared_op: Any) -> Any:
         raise NotImplementedError
 
+
+class AddNode(Operation):
+    op: Literal["add_node"] = "add_node"
+    node: Node
+
+    def check(self, index):
+        if self.node.id in index.store._nodes:
+            raise DuplicateNodeError(node_id=self.node.id)
+        return None
+
+    def apply(self, index, prepared_op):
+        index.add_node(self.node)
+        return self.node
+
+
+class MergeNode(Operation):
+    op: Literal["merge_node"] = "merge_node"
+    node: Node
+
+    def check(self, index):
+        if self.node.id in index.store._nodes:
+            n, pins, counts = NodeReference(node_id=self.node.id).find(index)
+            return n, pins, counts
+        else:
+            return None
+
+    def apply(self, index, prepared_op):
+        if prepared_op is None:
+            index.add_node(self.node)
+            return self.node
+
+        n, pins, counts = prepared_op
+        n.props = merge_props(n.props, self.node.props, counts, pins)
+        return n
+
+
+class RemoveNode(Operation):
+    op: Literal["remove_node"] = "remove_node"
+    target: NodeReference
+
+    def check(self, index):
+        self.target.find(index)
+        return None
+
+    def apply(self, index, prepared_op):
+        index.remove_node(self.target.node_id)
+        return None
+
+
+class AddEdge(Operation):
+    op: Literal["add_edge"] = "add_edge"
+    edge: Edge
+
+    def check(self, index):
+        index.store._require_endpoints(src_id=self.edge.src_id, dst_id=self.edge.dst_id)
+        return None
+
+    def apply(self, index, prepared_op):
+        return index.add_edge(self.edge)
+
+
+class RemoveEdge(Operation):
+    op: Literal["remove_edge"] = "remove_edge"
+    target: EdgeReference
+
+    def check(self, index):
+        self.target.find(index)
+        return None
+
+    def apply(self, index, prepared_op):
+        key = self.target.key()
+        index.remove_edge(key)
+        return None
+
+
 class PropOperation(Operation):
     target: OperationTarget
+
+
+class SetProp(PropOperation):
+    op: Literal["set_prop"] = "set_prop"
+    path: PropPath
+    value: StrictJson
+    pin: bool = True
+
+    def check(self, index):
+        t, pins, _ = self.target.find(index)
+        return t, pins, set_prop_at(t.props, self.path, self.value)
+
+    def apply(self, index, prepared_op):
+        t, pins, new_props = prepared_op
+        t.props = new_props
+        if self.pin:
+            pins.add(self.path)
+
 
 class UpdateProps(PropOperation):
     op: Literal["update_props"] = "update_props"
@@ -90,4 +187,7 @@ class PinProp(PropOperation):
         return already_pinned
 
 
-AnyOperation = Annotated[Union[UpdateProps, PinProp, UnpinProp], Field(discriminator="op")]
+AnyOperation = Annotated[
+    Union[AddNode, AddEdge, MergeNode, RemoveNode, RemoveEdge, SetProp, UpdateProps, PinProp, UnpinProp],
+    Field(discriminator="op"),
+]

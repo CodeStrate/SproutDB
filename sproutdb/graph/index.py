@@ -79,18 +79,6 @@ class GraphIndex:
     def get_predecessors(self, node_id: UUID):
         return self.store._predecessors(node_id)
 
-    def get_edge(self, key: EdgeKey) -> Edge:
-        """Stored edge for key. Raises KeyError if it's missing."""
-        src_id, relation_type, dst_id = key
-        neighbors = self.store._neighbors(src_id)
-        dst_edges = neighbors.get(dst_id)
-        if dst_edges is None:
-            raise KeyError(f"Source {src_id} has no destination edges.")
-        edge = dst_edges.get(relation_type)
-        if edge is None:
-            raise KeyError(f"Edge between {src_id}->{dst_id} not found.")
-        return edge
-
     def get_neighbors_by_relation_type(self, node_id: UUID, relation_type: str):
         """Destination ids of node_id's outgoing edges of relation_type.
         Returns the index's own list, so don't modify it.
@@ -110,7 +98,7 @@ class GraphIndex:
         relation_neighbors = self.get_neighbors_by_relation_type(node_id, relation_type)
         for neighbor in relation_neighbors:
             edge_key = (node_id, relation_type, neighbor)
-            neighbor_edges[neighbor] = self.get_edge(edge_key)
+            neighbor_edges[neighbor] = self.store._find_edge(edge_key)
 
         return neighbor_edges
 

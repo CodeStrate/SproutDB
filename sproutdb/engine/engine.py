@@ -1,10 +1,11 @@
 import os
 import warnings
-from typing import Any, Literal
+from typing import Literal
 from uuid import UUID, uuid4
 
 from sproutdb.exceptions import (
     AlreadyPinnedWarning,
+    AmbiguousNodeNameError,
     DuplicateEdgeError,
     DuplicateNodeError,
     NodeNotFoundError,
@@ -12,14 +13,26 @@ from sproutdb.exceptions import (
     SnapshotError,
     SproutDBWarning,
 )
-from sproutdb.graph import Edge, GraphIndex, GraphStorage, Node, SubGraph
+from sproutdb.graph import Edge, GraphIndex, GraphStorage, Node, StrictJson, SubGraph, edge_id
 from sproutdb.persistence import EdgeRecord, NodeRecord, Snapshot, read_snapshot, write_snapshot
 from sproutdb.traversal import GraphTraversal
 from sproutdb.utils import PropPath, as_prop_path, load_or_create_namespace
 
-from .edge_ops import EdgeOperations
-from .mutations import EdgeReference, NodeReference, Operation, PinProp, UnpinProp, UpdateProps
-from .node_ops import NodeOperations
+from .mutations import (
+    AddEdge,
+    AddNode,
+    EdgeReference,
+    MergeNode,
+    NodeReference,
+    Operation,
+    PinProp,
+    RemoveEdge,
+    RemoveNode,
+    SetProp,
+    UnpinProp,
+    UpdateProps,
+)
+from .queries import GraphQueries
 
 
 class SproutDB:
@@ -35,8 +48,7 @@ class SproutDB:
         self._seq = 0  # last WAL record; 0 until WAL is added
         self.store = GraphStorage()
         self.index = GraphIndex(self.store)
-        self._node_ops = NodeOperations(self.store, self.index)
-        self._edge_ops = EdgeOperations(self.store, self.index, self._namespace)
+        self._queries = GraphQueries(self.index, self.store)
         self._traversal = GraphTraversal(self.index)
         if path is not None:
             snapshot = read_snapshot(self._path)
@@ -109,38 +121,45 @@ class SproutDB:
 
     # -- node operations --
     def add_node(self, name: str, label: str, props: dict | None = None) -> Node:
-        return self._node_ops.add_node(name, label, props)
+        node = Node(name=name, label=label, props=props or {})
+        return self._run(AddNode(node=node))
 
     def get_node(self, node_id: UUID) -> Node:
-        return self._node_ops.get_node(node_id)
+        return self.store._find_node(node_id)
 
     def list_nodes(self) -> list[Node]:
-        return self._node_ops.get_all_nodes()
+        return [node for node in self.store._nodes.values()]
 
     def has_node(self, node_id: UUID) -> bool:
-        return self._node_ops.has_node(node_id)
+        return node_id in self.store._nodes
 
     def find_node(self, node_name: str) -> Node:
-        return self._node_ops.find_node(node_name)
+        return self._queries.find_node(node_name)
 
     def find_nodes(self, node_name: str) -> list[Node]:
-        return self._node_ops.find_nodes(node_name)
+        return self._queries.find_nodes(node_name)
 
     def get_nodes_by_label(self, label: str) -> list[Node]:
-        return self._node_ops.get_nodes_by_label(label)
+        return self._queries.get_nodes_by_label(label)
 
     def get_node_label(self, node_id: UUID) -> str:
-        return self._node_ops.get_node_label(node_id)
+        return self._queries.get_node_label(node_id)
 
     def merge_node(self, name: str, label: str, props: dict | None = None) -> Node:
-        return self._node_ops.merge_node(name, label, props)
+        candidates = list(filter(lambda n: n.label == label, self.find_nodes(name)))
+        if len(candidates) > 1:
+            raise AmbiguousNodeNameError(name, candidates)
+        node_id = candidates[0].id if candidates else uuid4()
+        return self._run(MergeNode(node=Node(id=node_id, name=name, label=label, props=props or {})))
 
     def update_node_props(self, node_id: UUID, props: dict) -> Node:
         self._run(UpdateProps(target=NodeReference(node_id=node_id), props=props))
         return self.get_node(node_id)
 
-    def set_node_prop(self, node_id: UUID, path: str | PropPath, value: Any) -> Node:
-        return self._node_ops.set_node_prop(node_id, path, value)
+    def set_node_prop(self, node_id: UUID, path: str | PropPath, value: StrictJson, pin: bool = True) -> Node:
+        prop_path = as_prop_path(path)
+        self._run(SetProp(target=NodeReference(node_id=node_id), path=prop_path, value=value, pin=pin))
+        return self.get_node(node_id)
 
     def pin_node_prop(self, node_id: UUID, path: str | PropPath) -> Node:
         prop_path = as_prop_path(path)
@@ -157,35 +176,38 @@ class SproutDB:
         return self.get_node(node_id)
 
     def remove_node(self, node_id: UUID) -> None:
-        self._node_ops.remove_node(node_id)
+        self._run(RemoveNode(target=NodeReference(node_id=node_id)))
 
     # -- edge operations --
     def add_edge(self, src_id: UUID, dst_id: UUID, relation_type: str, props: dict | None = None) -> Edge:
-        return self._edge_ops.add_edge(src_id, dst_id, relation_type, props)
+        e_id = edge_id(self._namespace, src_id, relation_type, dst_id)
+        edge = Edge(id=e_id, src_id=src_id, dst_id=dst_id, relation_type=relation_type, props=props or {})
+        return self._run(AddEdge(edge=edge))
 
     def get_edge(self, src_id: UUID, relation_type: str, dst_id: UUID) -> Edge:
-        return self._edge_ops.get_edge(src_id, relation_type, dst_id)
+        self.store._require_endpoints(src_id, dst_id)
+        return self.store._find_edge((src_id, relation_type, dst_id))
 
     def list_edges(self) -> list[Edge]:
-        return self._edge_ops.get_all_edges()
+        return [edge for _, edge in self.store._iter_edges()]
 
     def get_neighbors(self, node_id: UUID) -> dict[UUID, dict[str, Edge]]:
-        return self._edge_ops.get_neighbors(node_id)
+        return self.index.get_neighbors(node_id)
 
     def get_neighbors_by_relation_type(self, node_id: UUID, relation_type: str) -> list[UUID]:
-        return self._edge_ops.get_neighbors_by_relation_type(node_id, relation_type)
+        return self.index.get_neighbors_by_relation_type(node_id, relation_type)
 
     def get_neighbor_edges_by_relation_type(self, node_id: UUID, relation_type: str) -> dict[UUID, Edge]:
-        return self._edge_ops.get_neighbor_edges_by_relation_type(node_id, relation_type)
+        return self.index.get_neighbor_edges_by_relation_type(node_id, relation_type)
 
     def get_predecessors(self, node_id: UUID) -> dict[UUID, dict[str, Edge]]:
-        return self._edge_ops.get_predecessors(node_id)
+        return self.index.get_predecessors(node_id)
 
     def get_predecessors_by_relation_type(self, node_id: UUID, relation_type: str) -> list[UUID]:
-        return self._edge_ops.get_predecessors_by_relation_type(node_id, relation_type)
+        return self.index.get_predecessors_by_relation_type(node_id, relation_type)
 
     def get_edges_by_relation_type(self, relation_type: str) -> list[Edge]:
-        return self._edge_ops.get_edges_by_relation_type(relation_type)
+        return self._queries.get_edges_by_relation_type(relation_type)
 
     def update_edge_props(self, src_id: UUID, relation_type: str, dst_id: UUID, props: dict) -> Edge:
         target = EdgeReference(src_id=src_id, relation_type=relation_type, dst_id=dst_id)
@@ -215,11 +237,16 @@ class SproutDB:
             warnings.warn(PinsRemainingWarning(prop_path, below), SproutDBWarning, stacklevel=2)
         return self.get_edge(src_id, relation_type, dst_id)
 
-    def set_edge_prop(self, src_id: UUID, relation_type: str, dst_id: UUID, path: str | PropPath, value: Any) -> Edge:
-        return self._edge_ops.set_edge_prop(src_id, relation_type, dst_id, path, value)
+    def set_edge_prop(
+        self, src_id: UUID, relation_type: str, dst_id: UUID, path: str | PropPath, value: StrictJson, pin: bool = True
+    ) -> Edge:
+        prop_path = as_prop_path(path)
+        target = EdgeReference(src_id=src_id, relation_type=relation_type, dst_id=dst_id)
+        self._run(SetProp(target=target, path=prop_path, value=value, pin=pin))
+        return self.get_edge(src_id, relation_type, dst_id)
 
     def remove_edge(self, src_id: UUID, relation_type: str, dst_id: UUID) -> None:
-        self._edge_ops.remove_edge(src_id, relation_type, dst_id)
+        self._run(RemoveEdge(target=EdgeReference(src_id=src_id, relation_type=relation_type, dst_id=dst_id)))
 
     # -- traversal --
     def bfs(
