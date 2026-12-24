@@ -101,6 +101,17 @@ class NegativeWeightError(SproutDBError, ValueError):
         )
 
 
+class InvalidWeightError(SproutDBError, ValueError):
+    def __init__(self, src_id: UUID, relation_type: str, dst_id: UUID, weight):
+        self.src_id = src_id
+        self.relation_type = relation_type
+        self.dst_id = dst_id
+        self.weight = weight
+        super().__init__(
+            f"Edge ({src_id} -> {relation_type} -> {dst_id}) has weight {weight!r} ({type(weight).__name__}); weights must be numerical"
+        )
+
+
 class IndexOutOfSyncError(SproutDBError, RuntimeError):
     def __init__(self, key: EdgeKey):
         self.key = key

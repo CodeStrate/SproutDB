@@ -23,7 +23,7 @@ def copy_obj(obj: T) -> T:
             nodes={id: copy_obj(node) for id, node in obj.nodes.items()},
             edges=[copy_obj(edge) for edge in obj.edges],
         )
-    
+
     return obj.model_copy(update={"props": pickle.loads(pickle.dumps(obj.props, pickle.HIGHEST_PROTOCOL))})
 
 

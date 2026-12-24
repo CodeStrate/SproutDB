@@ -2,7 +2,7 @@ from uuid import uuid4
 
 import pytest
 
-from sproutdb import SproutDB
+from sproutdb import InvalidWeightError, NegativeWeightError, NodeNotFoundError, SproutDB
 from sproutdb.graph import Edge, GraphIndex, GraphStorage, Node
 from sproutdb.traversal import GraphTraversal
 
@@ -33,8 +33,11 @@ class TestBFS:
         result = db.bfs(alice.id)
         assert result == [(alice.id, 0), (bob.id, 1), (carol.id, 2), (dave.id, 3)]
 
-    def test_bfs_unknown_start_returns_empty(self, db):
-        assert db.bfs(uuid4()) == []
+    def test_bfs_unknown_start_raises(self, db):
+        missing = uuid4()
+        with pytest.raises(NodeNotFoundError) as exc:
+            db.bfs(missing)
+        assert exc.value.node_id == missing
 
     def test_bfs_respects_max_depth(self, linear_graph):
         db, alice, bob, carol, dave = linear_graph
@@ -76,9 +79,30 @@ class TestShortestPathUnweighted:
         bob = db.add_node("Bob", "Person")
         assert db.shortest_path(alice.id, bob.id) == []
 
-    def test_shortest_path_unknown_node_returns_empty(self, db):
+    def test_shortest_path_unknown_end_raises_naming_end(self, db):
         alice = db.add_node("Alice", "Person")
-        assert db.shortest_path(alice.id, uuid4()) == []
+        missing = uuid4()
+        with pytest.raises(NodeNotFoundError) as exc:
+            db.shortest_path(alice.id, missing)
+        assert exc.value.node_id == missing
+
+    def test_shortest_path_unknown_start_raises_naming_start(self, db):
+        alice = db.add_node("Alice", "Person")
+        missing = uuid4()
+        with pytest.raises(NodeNotFoundError) as exc:
+            db.shortest_path(missing, alice.id)
+        assert exc.value.node_id == missing
+
+    def test_shortest_path_unknown_start_equal_to_end_raises(self, db):
+        """start == end must not short-circuit to [start] for a node that doesn't exist."""
+        missing = uuid4()
+        with pytest.raises(NodeNotFoundError):
+            db.shortest_path(missing, missing)
+
+    def test_weighted_shortest_path_unknown_node_raises(self, db):
+        alice = db.add_node("Alice", "Person")
+        with pytest.raises(NodeNotFoundError):
+            db.shortest_path(alice.id, uuid4(), weight_key="weight")
 
 
 class TestShortestPathWeighted:
@@ -129,7 +153,7 @@ class TestShortestPathWeighted:
         bob = db.add_node("Bob", "Person")
         db.add_edge(alice.id, bob.id, "follows", props={"weight": -1})
 
-        with pytest.raises(ValueError):
+        with pytest.raises(NegativeWeightError):
             db.shortest_path(alice.id, bob.id, weight_key="weight")
 
     def test_cheaper_indirect_route_overrides_earlier_direct_relaxation(self, db):
@@ -147,6 +171,112 @@ class TestShortestPathWeighted:
 
         path = db.shortest_path(alice.id, dave.id, weight_key="weight")
         assert path == [alice.id, carol.id, bob.id, dave.id]
+
+
+class TestInvalidWeight:
+    @pytest.fixture
+    def pair(self, db):
+        alice = db.add_node("Alice", "Person")
+        bob = db.add_node("Bob", "Person")
+        return db, alice, bob
+
+    @pytest.mark.parametrize(
+        "weight",
+        ["1", "heavy", True, False, None, {"value": 1}, [1]],
+        ids=["numeric-str", "str", "true", "false", "none", "dict", "list"],
+    )
+    def test_non_numeric_weight_raises(self, pair, weight):
+        db, alice, bob = pair
+        db.add_edge(alice.id, bob.id, "follows", props={"weight": weight})
+
+        with pytest.raises(InvalidWeightError):
+            db.shortest_path(alice.id, bob.id, weight_key="weight")
+
+    def test_is_a_value_error(self, pair):
+        db, alice, bob = pair
+        db.add_edge(alice.id, bob.id, "follows", props={"weight": "x"})
+
+        with pytest.raises(ValueError):
+            db.shortest_path(alice.id, bob.id, weight_key="weight")
+
+    def test_error_carries_edge_and_weight(self, pair):
+        db, alice, bob = pair
+        db.add_edge(alice.id, bob.id, "follows", props={"weight": "heavy"})
+
+        with pytest.raises(InvalidWeightError) as exc:
+            db.shortest_path(alice.id, bob.id, weight_key="weight")
+
+        err = exc.value
+        assert (err.src_id, err.relation_type, err.dst_id, err.weight) == (alice.id, "follows", bob.id, "heavy")
+        message = str(err)
+        assert str(alice.id) in message and str(bob.id) in message
+        assert "follows" in message and "'heavy'" in message and "str" in message
+
+    def test_float_and_zero_weights_are_valid(self, db):
+        alice = db.add_node("Alice", "Person")
+        bob = db.add_node("Bob", "Person")
+        carol = db.add_node("Carol", "Person")
+        db.add_edge(alice.id, bob.id, "follows", props={"weight": 0})
+        db.add_edge(bob.id, carol.id, "follows", props={"weight": 0.5})
+        db.add_edge(alice.id, carol.id, "shortcut", props={"weight": 1})
+
+        assert db.shortest_path(alice.id, carol.id, weight_key="weight") == [alice.id, bob.id, carol.id]
+
+    def test_missing_weight_still_counts_as_one(self, db):
+        """Only a present, non-numeric weight is invalid; an absent key defaults to 1."""
+        alice = db.add_node("Alice", "Person")
+        bob = db.add_node("Bob", "Person")
+        carol = db.add_node("Carol", "Person")
+        db.add_edge(alice.id, bob.id, "follows")
+        db.add_edge(bob.id, carol.id, "follows")
+        db.add_edge(alice.id, carol.id, "shortcut", props={"weight": 3})
+
+        assert db.shortest_path(alice.id, carol.id, weight_key="weight") == [alice.id, bob.id, carol.id]
+
+    def test_bad_weight_beyond_the_end_is_not_reached(self, pair):
+        """The search stops at end, so an edge leaving end is never relaxed."""
+        db, alice, bob = pair
+        carol = db.add_node("Carol", "Person")
+        db.add_edge(alice.id, bob.id, "follows", props={"weight": 1})
+        db.add_edge(bob.id, carol.id, "follows", props={"weight": "bad"})
+
+        assert db.shortest_path(alice.id, bob.id, weight_key="weight") == [alice.id, bob.id]
+
+    def test_bad_weight_in_another_component_is_ignored(self, pair):
+        db, alice, bob = pair
+        x = db.add_node("X", "Person")
+        y = db.add_node("Y", "Person")
+        db.add_edge(alice.id, bob.id, "follows", props={"weight": 1})
+        db.add_edge(x.id, y.id, "follows", props={"weight": None})
+
+        assert db.shortest_path(alice.id, bob.id, weight_key="weight") == [alice.id, bob.id]
+
+    def test_bad_weight_on_filtered_out_relation_is_ignored(self, pair):
+        db, alice, bob = pair
+        db.add_edge(alice.id, bob.id, "follows", props={"weight": 1})
+        db.add_edge(alice.id, bob.id, "blocked_by", props={"weight": "bad"})
+
+        path = db.shortest_path(alice.id, bob.id, weight_key="weight", relation_type="follows")
+        assert path == [alice.id, bob.id]
+
+    def test_bad_weight_on_relation_filtered_search_raises(self, pair):
+        db, alice, bob = pair
+        db.add_edge(alice.id, bob.id, "follows", props={"weight": [2]})
+
+        with pytest.raises(InvalidWeightError):
+            db.shortest_path(alice.id, bob.id, weight_key="weight", relation_type="follows")
+
+    def test_unweighted_search_ignores_bad_weights(self, pair):
+        db, alice, bob = pair
+        db.add_edge(alice.id, bob.id, "follows", props={"weight": "bad"})
+
+        assert db.shortest_path(alice.id, bob.id) == [alice.id, bob.id]
+
+    def test_other_weight_key_is_not_checked(self, pair):
+        db, alice, bob = pair
+        db.add_edge(alice.id, bob.id, "follows", props={"weight": "bad", "cost": 2})
+
+        assert db.shortest_path(alice.id, bob.id, weight_key="cost") == [alice.id, bob.id]
 
 
 @pytest.fixture
@@ -191,5 +321,9 @@ class TestTraversalAfterRemoval:
     def test_removed_node_is_not_a_valid_start(self, diamond):
         index, trav, a, b, c, d = diamond
         index.remove_node(a.id)
-        assert trav.bfs(a.id) == []
-        assert trav.shortest_path(a.id, d.id) == []
+        with pytest.raises(NodeNotFoundError):
+            trav.bfs(a.id)
+        with pytest.raises(NodeNotFoundError):
+            trav.shortest_path(a.id, d.id)
+        with pytest.raises(NodeNotFoundError):
+            trav.shortest_path(d.id, a.id)

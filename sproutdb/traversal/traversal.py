@@ -3,7 +3,7 @@ from collections import deque
 from typing import Literal
 from uuid import UUID
 
-from sproutdb.exceptions import NegativeWeightError, NodeNotFoundError
+from sproutdb.exceptions import InvalidWeightError, NegativeWeightError, NodeNotFoundError
 from sproutdb.graph import Edge, GraphIndex, Node, SubGraph
 
 
@@ -74,10 +74,12 @@ class GraphTraversal:
         """Nodes reachable from start along outgoing edges, as (node_id, depth) in visit order.
 
         relation_type limits which edges are followed; node_label only filters the result, so
-        nodes of other labels are still walked through. An unknown start returns [].
+        nodes of other labels are still walked through. max_depth caps the hops from start.
+
+        Raises NodeNotFoundError if start doesn't exist.
         """
         if start not in self.index.store._nodes:
-            return []
+            raise NodeNotFoundError(node_id=start)
 
         traversed_path: list[tuple[UUID, int]] = []
 
@@ -92,15 +94,18 @@ class GraphTraversal:
         return traversed_path
 
     # dijkstra if weight, fall back to bfs otherwise
-    def shortest_path(self, start, end, weight_key=None, relation_type=None):
-        """Path from start to end as a list of node ids, or [] if there's none or either node is
-        unknown. Follows outgoing edges.
+    def shortest_path(self, start: UUID, end: UUID, weight_key=None, relation_type: str | None = None) -> list:
+        """Path from start to end as a list of node ids, or [] if end can't be reached. Follows
+        outgoing edges, optionally only along relation_type.
 
-        With weight_key, uses Dijkstra on that edge prop (a missing weight counts as 1) and
-        raises NegativeWeightError on a negative weight. Without it, finds the fewest hops.
+        With weight_key, uses Dijkstra on that edge prop (a missing weight counts as 1).
+        Without it, finds the fewest hops.
+
+        Raises NodeNotFoundError naming a missing start or end. With weight_key, raises
+        NegativeWeightError for a negative weight and InvalidWeightError for a weight that isn't
+        a number (bools included). Weights are only checked on edges the search reaches.
         """
-        if start not in self.index.store._nodes or end not in self.index.store._nodes:
-            return []
+        self.index.store._require_endpoints(src_id=start, dst_id=end)
 
         if start == end:
             return [start]
@@ -109,7 +114,7 @@ class GraphTraversal:
             return self._bfs_shortest_path(start, end, relation_type)
         return self._dijkstra_shortest_path(start, end, weight_key, relation_type)
 
-    def _bfs_shortest_path(self, start, end, relation_type=None):
+    def _bfs_shortest_path(self, start: UUID, end: UUID, relation_type: str | None = None) -> list:
         """Fewest-hops path from start to end along outgoing edges, or []."""
         parent = {start: None}
         q = deque([start])
@@ -130,9 +135,11 @@ class GraphTraversal:
 
         return []
 
-    def _dijkstra_shortest_path(self, start, end, weight_key, relation_type=None):
+    def _dijkstra_shortest_path(self, start: UUID, end: UUID, weight_key, relation_type: str | None = None) -> list:
         """Lowest total weight path from start to end along outgoing edges, or [].
         Parallel relations between two nodes are separate candidates.
+
+        Raises InvalidWeightError or NegativeWeightError on the first bad weight it relaxes.
         """
         parent = {start: None}
         dist = {start: 0}
@@ -164,6 +171,10 @@ class GraphTraversal:
 
             for neighbor, edge in edge_candidates:
                 weight = edge.props.get(weight_key, 1)
+                if isinstance(weight, bool) or not isinstance(weight, (int, float)):
+                    raise InvalidWeightError(
+                        src_id=current_node, relation_type=edge.relation_type, dst_id=neighbor, weight=weight
+                    )
                 if weight < 0:
                     raise NegativeWeightError(src_id=current_node, dst_id=neighbor, weight=weight)
 

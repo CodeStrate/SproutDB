@@ -5,6 +5,7 @@ from .exceptions import (
     DuplicateEdgeError,
     DuplicateNodeError,
     EdgeNotFoundError,
+    InvalidWeightError,
     LabelMismatchError,
     NegativeWeightError,
     NodeNotFoundError,
