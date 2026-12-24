@@ -27,7 +27,7 @@ class TestMergeNode:
         again = db.merge_node("  openai ", "Org", {"hq": "SF"})
         assert again.id == first.id
         assert db.get_node(first.id).props == {"founded": 2015, "hq": "SF"}
-        assert_index_consistent(db.index)
+        assert_index_consistent(db._index)
 
     def test_conflicting_scalar_resolves_by_majority(self, db):
         node = db.merge_node("OpenAI", "Org", {"founded": 2015})
@@ -54,10 +54,10 @@ class TestMergeNode:
     def test_existing_node_without_props_is_a_no_op(self, db):
         """Regression: props=None reached dict.update(None) -> TypeError."""
         first = db.merge_node("Acme", "Org", {"founded": 2015})
-        before = dict(db.store._node_counts[first.id])
+        before = dict(db._store._node_counts[first.id])
         again = db.merge_node("acme", "Org")
         assert again == first and again.props == {"founded": 2015}
-        assert db.store._node_counts[first.id] == before  # no extra votes
+        assert db._store._node_counts[first.id] == before  # no extra votes
 
     def test_new_node_without_props(self, db):
         node = db.merge_node("Acme", "Org")
@@ -90,10 +90,10 @@ class TestMergeNode:
     def test_ambiguous_creates_and_changes_nothing(self, db):
         db.add_node("Apple", "Company")
         db.add_node("apple", "Company")
-        before = storage_state(db.store), index_state(db.index)
+        before = storage_state(db._store), index_state(db._index)
         with pytest.raises(AmbiguousNodeNameError):
             db.merge_node("apple", "Company", {"x": 1})
-        assert (storage_state(db.store), index_state(db.index)) == before
+        assert (storage_state(db._store), index_state(db._index)) == before
 
     def test_blank_name_is_rejected_and_creates_nothing(self, db):
         with pytest.raises(ValidationError):
@@ -210,7 +210,7 @@ def team(db):
 
 
 def state(db: SproutDB):
-    return storage_state(db.store), index_state(db.index)
+    return storage_state(db._store), index_state(db._index)
 
 
 class TestRemoveNode:
@@ -220,7 +220,7 @@ class TestRemoveNode:
         assert not db.has_node(alice.id)
         with pytest.raises(NodeNotFoundError):
             db.get_node(alice.id)
-        assert_index_consistent(db.index)
+        assert_index_consistent(db._index)
 
     def test_cascades_to_outgoing_incoming_and_self_loop_edges(self, team):
         db, alice, bob, carol, acme = team
@@ -230,7 +230,7 @@ class TestRemoveNode:
         assert db.get_edges_by_relation_type("follows") == []
         assert db.get_edges_by_relation_type("manages") == []
         assert db.get_edges_by_relation_type("self") == []
-        assert_index_consistent(db.index)
+        assert_index_consistent(db._index)
 
     def test_unrelated_edges_survive(self, team):
         db, alice, bob, _, acme = team
@@ -249,7 +249,7 @@ class TestRemoveNode:
         db, *_, acme = team
         db.remove_node(acme.id)
         assert db.get_nodes_by_label("Org") == []
-        assert_index_consistent(db.index)
+        assert_index_consistent(db._index)
 
     def test_merge_after_removal_creates_a_fresh_node(self, team):
         db, alice, *_ = team
@@ -282,7 +282,7 @@ class TestRemoveEdge:
             db.get_edge(alice.id, "follows", bob.id)
         assert bob.id not in db.get_neighbors_by_relation_type(alice.id, "follows")
         assert alice.id not in db.get_predecessors_by_relation_type(bob.id, "follows")
-        assert_index_consistent(db.index)
+        assert_index_consistent(db._index)
 
     def test_regression_relation_lookup_after_remove(self, team):
         """Regression: remove_edge skipped the index, so relation_index kept the
@@ -304,13 +304,13 @@ class TestRemoveEdge:
         db.remove_edge(alice.id, "manages", bob.id)
         assert bob.id not in db.get_neighbors(alice.id)
         assert alice.id not in db.get_predecessors(bob.id)
-        assert_index_consistent(db.index)
+        assert_index_consistent(db._index)
 
     def test_self_loop(self, team):
         db, alice, *_ = team
         db.remove_edge(alice.id, "self", alice.id)
         assert alice.id not in db.get_neighbors(alice.id)
-        assert_index_consistent(db.index)
+        assert_index_consistent(db._index)
 
     def test_endpoints_are_kept(self, team):
         db, alice, bob, *_ = team
@@ -389,7 +389,7 @@ class TestRemovalPersists:
         assert not reopened.has_node(a.id)
         assert [e.relation_type for e in reopened.get_edges_by_relation_type("s")] == ["s"]
         assert reopened.get_edges_by_relation_type("r") == []
-        assert_index_consistent(reopened.index)
+        assert_index_consistent(reopened._index)
 
     def test_failed_removal_inside_with_does_not_save(self, tmp_path):
         path = str(tmp_path / "kg")

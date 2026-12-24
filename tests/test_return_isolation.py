@@ -37,7 +37,7 @@ def test_node_result_cannot_change_storage(graph, read):
     stored = db.get_node(a.id)
     assert stored.props == {"meta": {"chunks": [1]}}
     assert stored.name == "Alice"
-    assert_index_consistent(db.index)
+    assert_index_consistent(db._index)
 
 
 @pytest.mark.parametrize(
@@ -64,7 +64,7 @@ def test_edge_result_cannot_change_storage(graph, read):
     stored = db.get_edge(a.id, "works_at", b.id)
     assert stored.props == {"meta": {"chunks": [2]}}
     assert stored.relation_type == "works_at"
-    assert_index_consistent(db.index)
+    assert_index_consistent(db._index)
 
 
 @pytest.mark.parametrize("direction", ["out", "in"])
@@ -78,14 +78,14 @@ def test_adjacency_dicts_are_detached_at_both_levels(graph, direction):
     result.clear()
     assert db.get_neighbors(a.id)[b.id]["works_at"].props == {"meta": {"chunks": [2]}}
     assert db.get_predecessors(b.id)[a.id]["works_at"].props == {"meta": {"chunks": [2]}}
-    assert_index_consistent(db.index)
+    assert_index_consistent(db._index)
 
 
 def test_clearing_neighbor_ids_preserves_relation_index(graph):
     db, a, b, _ = graph
     db.get_neighbors_by_relation_type(a.id, "works_at").clear()
     assert db.get_neighbors_by_relation_type(a.id, "works_at") == [b.id]
-    assert_index_consistent(db.index)
+    assert_index_consistent(db._index)
 
 
 @pytest.mark.parametrize("method", ["find_node", "merge_node"])
@@ -167,15 +167,15 @@ def test_changing_a_copied_edges_endpoints_leaves_lookups_alone(graph):
     edge.src_id, edge.dst_id = b.id, a.id
     assert [e.src_id for e in db.get_edges_by_relation_type("works_at")] == [a.id]
     assert db.get_neighbors_by_relation_type(a.id, "works_at") == [b.id]
-    assert_index_consistent(db.index)
+    assert_index_consistent(db._index)
 
 
 def test_results_are_equal_to_the_stored_state(graph):
     """Copies, not stale or partial views: equal by value to what the database holds."""
     db, a, b, _ = graph
-    assert db.get_node(a.id) == db.store._nodes[a.id]
-    assert db.get_node(a.id) is not db.store._nodes[a.id]
-    stored_edge = db.store._find_edge((a.id, "works_at", b.id))
+    assert db.get_node(a.id) == db._store._nodes[a.id]
+    assert db.get_node(a.id) is not db._store._nodes[a.id]
+    stored_edge = db._store._find_edge((a.id, "works_at", b.id))
     assert db.get_edge(a.id, "works_at", b.id) == stored_edge
     sg = db.subgraph([a.id])
-    assert sg.nodes[a.id] == db.store._nodes[a.id] and sg.edges == [stored_edge]
+    assert sg.nodes[a.id] == db._store._nodes[a.id] and sg.edges == [stored_edge]

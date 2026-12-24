@@ -53,7 +53,7 @@ def pinned(db):
 
 
 def pins(db, node_id):
-    return db.store._node_pins[node_id]
+    return db._store._node_pins[node_id]
 
 
 # ---- update and set ----
@@ -86,7 +86,7 @@ class TestSetNodeProp:
         db, alice, _ = follows
         db.set_node_prop(alice.id, "age", 31, pin=False)
         assert db.get_node(alice.id).props["age"] == 31
-        assert db.store._node_pins[alice.id] == set()
+        assert db._store._node_pins[alice.id] == set()
         for _ in range(2):
             db.update_node_props(alice.id, {"age": 30})  # votes can replace an unpinned set
         assert db.get_node(alice.id).props["age"] == 30
@@ -95,7 +95,7 @@ class TestSetNodeProp:
         db, alice, bob = follows
         db.set_edge_prop(alice.id, "follows", bob.id, "weight", 5, pin=False)
         assert db.get_edge(alice.id, "follows", bob.id).props["weight"] == 5
-        assert db.store._edge_pins[(alice.id, "follows", bob.id)] == set()
+        assert db._store._edge_pins[(alice.id, "follows", bob.id)] == set()
 
     def test_string_path_sets_a_top_level_key(self, follows):
         db, alice, _ = follows
@@ -137,7 +137,7 @@ class TestEdgeProps:
         for _ in range(3):
             db.update_edge_props(alice.id, "follows", bob.id, {"weight": 2})
         assert db.get_edge(alice.id, "follows", bob.id).props["weight"] == 9
-        assert db.store._predecessors(bob.id)[alice.id]["follows"].props["weight"] == 9
+        assert db._store._predecessors(bob.id)[alice.id]["follows"].props["weight"] == 9
 
     def test_missing_endpoint_names_the_missing_node(self, follows):
         db, alice, _ = follows
@@ -165,12 +165,12 @@ class TestSetOverPinnedChildren:
         """Regression: set replaced the parent and left ('address', 'city') pinned to a path that no
         longer existed; unpin(revote=True) then failed with a raw TypeError."""
         db, node = nested
-        before = storage_state(db.store), index_state(db.index)
+        before = storage_state(db._store), index_state(db._index)
         with pytest.raises(PropPinnedError) as exc:
             db.set_node_prop(node.id, "address", value, pin=pin)
         assert exc.value.path == ("address",)
         assert exc.value.pinned_below == [("address", "city")]
-        assert (storage_state(db.store), index_state(db.index)) == before
+        assert (storage_state(db._store), index_state(db._index)) == before
 
     def test_error_types_and_message(self, nested):
         db, node = nested
@@ -243,7 +243,7 @@ class TestPinNode:
         db.pin_node_prop(node.id, "founded")
         for _ in range(3):
             db.update_node_props(node.id, {"founded": 2016})
-        assert db.store._node_counts[node.id][("founded",)]["2016"] == 3
+        assert db._store._node_counts[node.id][("founded",)]["2016"] == 3
         db.unpin_node_prop(node.id, "founded", revote=True)
         assert db.get_node(node.id).props["founded"] == 2016
 
@@ -291,10 +291,10 @@ class TestAlreadyPinned:
     def test_warns_and_changes_nothing(self, acme):
         db, node = acme
         db.pin_node_prop(node.id, "founded")
-        before = storage_state(db.store)
+        before = storage_state(db._store)
         with pytest.warns(AlreadyPinnedWarning) as record:
             returned = db.pin_node_prop(node.id, "founded")
-        assert storage_state(db.store) == before
+        assert storage_state(db._store) == before
         assert returned == db.get_node(node.id)
         warning = record[0].message
         assert isinstance(warning, SproutDBWarning)
@@ -336,11 +336,11 @@ class TestPinMissingPath:
     )
     def test_raises_and_changes_nothing(self, acme, path):
         db, node = acme
-        before = storage_state(db.store), index_state(db.index)
+        before = storage_state(db._store), index_state(db._index)
         with pytest.raises(PropNotFoundError) as exc:
             db.pin_node_prop(node.id, path)
         assert exc.value.path == ((path,) if isinstance(path, str) else path)
-        assert (storage_state(db.store), index_state(db.index)) == before
+        assert (storage_state(db._store), index_state(db._index)) == before
 
     def test_error_types_and_message(self, acme):
         db, node = acme
@@ -375,7 +375,7 @@ class TestPinEdge:
         for _ in range(3):
             db.update_edge_props(a.id, "follows", b.id, {"since": 2020})
         assert db.get_edge(a.id, "follows", b.id).props["since"] == 2019
-        assert db.store._predecessors(b.id)[a.id]["follows"].props["since"] == 2019
+        assert db._store._predecessors(b.id)[a.id]["follows"].props["since"] == 2019
 
     def test_already_pinned_warns(self, edge):
         db, a, b = edge
@@ -411,7 +411,7 @@ class TestPinPersistence:
             db.pin_node_prop(node.id, "founded")
 
         reopened = SproutDB(path=path)
-        assert reopened.store._node_pins[node.id] == {("founded",)}
+        assert reopened._store._node_pins[node.id] == {("founded",)}
         for _ in range(3):
             reopened.update_node_props(node.id, {"founded": 2016})
         assert reopened.get_node(node.id).props["founded"] == 2015
@@ -491,9 +491,9 @@ class TestRevote:
 
     def test_revote_does_not_add_votes(self, pinned):
         db, node = pinned
-        before = {p: dict(c) for p, c in db.store._node_counts[node.id].items()}
+        before = {p: dict(c) for p, c in db._store._node_counts[node.id].items()}
         db.unpin_node_prop(node.id, "founded", revote=True)
-        assert {p: dict(c) for p, c in db.store._node_counts[node.id].items()} == before
+        assert {p: dict(c) for p, c in db._store._node_counts[node.id].items()} == before
 
 
 class TestNotPinned:
@@ -540,12 +540,12 @@ class TestNotPinned:
     def test_failed_unpin_changes_nothing(self, pinned):
         db, node = pinned
         db.set_node_prop(node.id, ("address", "city"), "SF")
-        before = storage_state(db.store), index_state(db.index)
+        before = storage_state(db._store), index_state(db._index)
         with pytest.raises(PropNotPinnedError):
             db.unpin_node_prop(node.id, "address")
         with pytest.raises(NodeNotFoundError):
             db.unpin_node_prop(uuid4(), "founded")
-        assert (storage_state(db.store), index_state(db.index)) == before
+        assert (storage_state(db._store), index_state(db._index)) == before
 
     def test_unknown_node(self, db):
         ghost = uuid4()
@@ -622,12 +622,12 @@ class TestUnpinEdge:
         returned = db.unpin_edge_prop(a.id, "follows", b.id, "since")
         assert returned == db.get_edge(a.id, "follows", b.id)
         assert returned.props["since"] == 2020
-        assert db.store._edge_pins[(a.id, "follows", b.id)] == set()
+        assert db._store._edge_pins[(a.id, "follows", b.id)] == set()
 
     def test_pin_is_gone_from_both_directions(self, edge):
         db, a, b = edge
         db.unpin_edge_prop(a.id, "follows", b.id, "since", revote=True)
-        assert db.store._predecessors(b.id)[a.id]["follows"].props["since"] == 2019
+        assert db._store._predecessors(b.id)[a.id]["follows"].props["since"] == 2019
 
     def test_not_pinned(self, edge):
         db, a, b = edge
@@ -668,9 +668,9 @@ class TestUnpinPersistence:
             db.unpin_node_prop(node.id, "founded")
 
         reopened = SproutDB(path=path)
-        assert reopened.store._node_pins[node.id] == {("hq",)}
+        assert reopened._store._node_pins[node.id] == {("hq",)}
         reopened.update_node_props(node.id, {"founded": 2015})  # 2015: 1 + 1 = 2, 2016: 2, tie keeps 2015
         assert reopened.get_node(node.id).props["founded"] == 2015
         reopened.update_node_props(node.id, {"founded": 2016})
         assert reopened.get_node(node.id).props["founded"] == 2016
-        assert_index_consistent(reopened.index)
+        assert_index_consistent(reopened._index)

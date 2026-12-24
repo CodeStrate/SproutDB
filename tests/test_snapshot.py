@@ -13,7 +13,7 @@ from sproutdb.persistence.snapshot import read_snapshot, write_snapshot
 def build_snapshot(db: SproutDB) -> Snapshot:
     """Snapshot of a live database, straight from storage. Stands in for checkpoint()
     until the engine builds snapshots itself."""
-    st = db.store
+    st = db._store
     nodes = [NodeRecord(node=n, counts=st._node_counts[i], pins=st._node_pins[i]) for i, n in st._nodes.items()]
     edges = []
     for by_dst in st._succ.values():

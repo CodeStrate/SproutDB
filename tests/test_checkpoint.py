@@ -34,7 +34,7 @@ def snapshot_path(path: str) -> str:
 class TestOpen:
     def test_new_directory_opens_empty(self, db_path):
         db = SproutDB(path=db_path)
-        assert db.store._nodes == {}
+        assert db._store._nodes == {}
 
     def test_opening_does_not_write_a_snapshot(self, db_path):
         SproutDB(path=db_path)
@@ -44,7 +44,7 @@ class TestOpen:
         """No WAL yet: only checkpointed state survives."""
         db = SproutDB(path=db_path)
         db.add_node("A", "P")
-        assert SproutDB(path=db_path).store._nodes == {}
+        assert SproutDB(path=db_path)._store._nodes == {}
 
 
 class TestCheckpointRoundTrip:
@@ -53,9 +53,9 @@ class TestCheckpointRoundTrip:
         populate(db)
         db.checkpoint()
         reopened = SproutDB(path=db_path)
-        assert storage_state(reopened.store) == storage_state(db.store)
-        assert index_state(reopened.index) == index_state(db.index)
-        assert_index_consistent(reopened.index)
+        assert storage_state(reopened._store) == storage_state(db._store)
+        assert index_state(reopened._index) == index_state(db._index)
+        assert_index_consistent(reopened._index)
 
     def test_readding_a_known_edge_merges_into_the_stored_one(self, db_path):
         """Proves namespace and restore agree: the same triple must map to the same
@@ -69,7 +69,7 @@ class TestCheckpointRoundTrip:
         edge = reopened.add_edge(sam.id, openai.id, "ceo_of", {"chunk_ids": [9]})
         assert edge.id == original_id
         assert edge.props["chunk_ids"] == [1, 9]
-        assert len(reopened.store._succ[sam.id][openai.id]) == 2  # ceo_of + founded, no duplicate
+        assert len(reopened._store._succ[sam.id][openai.id]) == 2  # ceo_of + founded, no duplicate
 
     def test_votes_continue_after_reopen(self, db_path):
         db = SproutDB(path=db_path)
@@ -103,7 +103,7 @@ class TestCheckpointRoundTrip:
         db.checkpoint()
         db.add_node("B", "P")
         db.checkpoint()
-        assert {n.name for n in SproutDB(path=db_path).store._nodes.values()} == {"A", "B"}
+        assert {n.name for n in SproutDB(path=db_path)._store._nodes.values()} == {"A", "B"}
 
     def test_seq_is_kept(self, db_path):
         db = SproutDB(path=db_path)
@@ -115,8 +115,8 @@ class TestCheckpointRoundTrip:
         db = SproutDB(path=db_path)
         populate(db)
         fresh = GraphStorage()
-        fresh._restore(*db.store._export())
-        assert storage_state(fresh) == storage_state(db.store)
+        fresh._restore(*db._store._export())
+        assert storage_state(fresh) == storage_state(db._store)
 
 
 class TestInMemory:
@@ -140,7 +140,7 @@ class TestContextManager:
     def test_clean_exit_saves(self, db_path):
         with SproutDB(path=db_path) as db:
             db.add_node("A", "P")
-        assert [n.name for n in SproutDB(path=db_path).store._nodes.values()] == ["A"]
+        assert [n.name for n in SproutDB(path=db_path)._store._nodes.values()] == ["A"]
 
     def test_exception_does_not_save_and_propagates(self, db_path):
         with SproutDB(path=db_path) as db:
@@ -149,13 +149,13 @@ class TestContextManager:
             with SproutDB(path=db_path) as db:
                 db.add_node("Half-ingested", "P")
                 raise RuntimeError("ingest crashed")
-        assert [n.name for n in SproutDB(path=db_path).store._nodes.values()] == ["Saved"]
+        assert [n.name for n in SproutDB(path=db_path)._store._nodes.values()] == ["Saved"]
 
     def test_close_saves(self, db_path):
         db = SproutDB(path=db_path)
         db.add_node("A", "P")
         db.close()
-        assert len(SproutDB(path=db_path).store._nodes) == 1
+        assert len(SproutDB(path=db_path)._store._nodes) == 1
 
 
 class TestBadDirectories:
@@ -213,8 +213,8 @@ class TestExportEdges:
             db.add_edge(a.id, a.id, "self")
             db.update_edge_props(a.id, "r", b.id, {"w": 2})  # 1-1 tie, counts recorded
             db.set_edge_prop(a.id, "s", b.id, "pinned", True)
-            expected = storage_state(db.store)
+            expected = storage_state(db._store)
 
         reopened = SproutDB(path=db_path)
-        assert storage_state(reopened.store) == expected
+        assert storage_state(reopened._store) == expected
         assert len(reopened.list_edges()) == 3

@@ -97,7 +97,7 @@ class TestRecords:
 
 
 def state(db: SproutDB):
-    return storage_state(db.store), index_state(db.index)
+    return storage_state(db._store), index_state(db._index)
 
 
 class TestAddNodeRecord:
@@ -113,7 +113,7 @@ class TestAddNodeRecord:
         before = state(db)
         op = AddNode(node=Node(id=node.id, name="Other", label="Org"))
         with pytest.raises(DuplicateNodeError):
-            op.check(db.index)
+            op.check(db._index)
         with pytest.raises(DuplicateNodeError):
             db._run(op)
         assert state(db) == before
@@ -160,7 +160,7 @@ class TestAddEdgeRecord:
         before = state(db)
         op = AddEdge(edge=Edge(src_id=src, dst_id=dst, relation_type="r"))
         with pytest.raises(NodeNotFoundError) as exc:
-            op.check(db.index)
+            op.check(db._index)
         assert exc.value.node_id == ghost
         with pytest.raises(NodeNotFoundError):
             db.add_edge(src, dst, "r")
@@ -213,7 +213,7 @@ class TestMergeNodeRecord:
         before = state(db)
         op = MergeNode(node=Node(id=stored.id, name="Mercury", label="Element", props={"moons": 1}))
         with pytest.raises(LabelMismatchError) as exc:
-            op.check(db.index)
+            op.check(db._index)
         with pytest.raises(LabelMismatchError):
             db._run(op)
         assert state(db) == before
@@ -229,7 +229,7 @@ class TestMergeNodeRecord:
         stored = db.merge_node("Mercury", "Planet")
         op = MergeNode(node=Node(id=stored.id, name="Mercury", label="Element"))
         with pytest.raises(LabelMismatchError) as exc:
-            op.check(db.index)
+            op.check(db._index)
         assert isinstance(exc.value, SproutDBError) and isinstance(exc.value, ValueError)
         assert not isinstance(exc.value, (KeyError, NodeNotFoundError))
 
@@ -244,8 +244,8 @@ class TestMergeNodeRecord:
         db = SproutDB()
         first = db.merge_node("Acme", "Org", {"founded": 2015})
         before = state(db)
-        MergeNode(node=Node(id=first.id, name="Acme", label="Org", props={"founded": 2016})).check(db.index)
-        MergeNode(node=Node(name="New", label="Org")).check(db.index)
+        MergeNode(node=Node(id=first.id, name="Acme", label="Org", props={"founded": 2016})).check(db._index)
+        MergeNode(node=Node(name="New", label="Org")).check(db._index)
         assert state(db) == before
 
 
@@ -264,7 +264,7 @@ class TestRemoveRecords:
         ghost = uuid4()
         op = RemoveNode(target=NodeReference(node_id=ghost))
         with pytest.raises(NodeNotFoundError) as exc:
-            op.check(db.index)
+            op.check(db._index)
         assert exc.value.node_id == ghost
         with pytest.raises(NodeNotFoundError):
             db.remove_node(ghost)
@@ -278,7 +278,7 @@ class TestRemoveRecords:
         before = state(db)
         op = RemoveEdge(target=EdgeReference(src_id=src, relation_type="r", dst_id=dst))
         with pytest.raises(NodeNotFoundError) as exc:
-            op.check(db.index)
+            op.check(db._index)
         assert exc.value.node_id == ghost
         assert state(db) == before
 
@@ -286,9 +286,9 @@ class TestRemoveRecords:
         db, a, b, _ = trio
         before = state(db)
         with pytest.raises(EdgeNotFoundError):
-            RemoveEdge(target=EdgeReference(src_id=a.id, relation_type="nope", dst_id=b.id)).check(db.index)
+            RemoveEdge(target=EdgeReference(src_id=a.id, relation_type="nope", dst_id=b.id)).check(db._index)
         with pytest.raises(EdgeNotFoundError):
-            RemoveEdge(target=EdgeReference(src_id=b.id, relation_type="r", dst_id=a.id)).check(db.index)  # reversed
+            RemoveEdge(target=EdgeReference(src_id=b.id, relation_type="r", dst_id=a.id)).check(db._index)  # reversed
         assert state(db) == before
 
     def test_one_record_removes_the_whole_cascade(self, trio):
@@ -324,13 +324,13 @@ class TestSetPropRecord:
         """A level that isn't a dict must raise before logging, not in apply."""
         db = SproutDB()
         node = db.add_node("A", "P", {"founded": 2015})
-        before = storage_state(db.store)
+        before = storage_state(db._store)
         with pytest.raises(TypeError):
             db.set_node_prop(node.id, ("founded", "year"), 1)
         op = SetProp(target=NodeReference(node_id=node.id), path=("founded", "year"), value=1)
         with pytest.raises(TypeError):
-            op.check(db.index)
-        assert storage_state(db.store) == before
+            op.check(db._index)
+        assert storage_state(db._store) == before
 
     def test_pinned_children_fail_in_check_before_logging(self):
         db = SproutDB()
@@ -338,7 +338,7 @@ class TestSetPropRecord:
         db.set_node_prop(node.id, ("address", "city"), "SF")
         op = SetProp(target=NodeReference(node_id=node.id), path=("address",), value="flat")
         with pytest.raises(PropPinnedError):
-            op.check(db.index)
+            op.check(db._index)
 
     def test_invalid_value_reaches_no_storage(self):
         db = SproutDB()
@@ -346,7 +346,7 @@ class TestSetPropRecord:
         with pytest.raises(ValidationError):
             db.set_node_prop(node.id, "when", datetime(2026, 1, 1))
         assert db.get_node(node.id).props == {"age": 30}
-        assert db.store._node_pins[node.id] == set()
+        assert db._store._node_pins[node.id] == set()
 
 
 class TestUpdatePropsRecord:
@@ -378,8 +378,8 @@ class TestUpdatePropsRecord:
 def twin_of(db: SproutDB) -> SproutDB:
     """An independent copy of db's storage and indexes."""
     twin = SproutDB()
-    twin.store._restore(*copy.deepcopy(db.store._export()))
-    twin.index.rebuild()
+    twin._store._restore(*copy.deepcopy(db._store._export()))
+    twin._index.rebuild()
     return twin
 
 
@@ -507,5 +507,5 @@ class TestReplay:
         result = call(db, a, b)
         twin._run(adapter.validate_json(build(a, b, result).model_dump_json()))
 
-        assert storage_state(twin.store) == storage_state(db.store)
-        assert index_state(twin.index) == index_state(db.index)
+        assert storage_state(twin._store) == storage_state(db._store)
+        assert index_state(twin._index) == index_state(db._index)
