@@ -5,7 +5,7 @@ The numbers behind SproutDB's design decisions, so you can see the results witho
 All results on this page come from one session on 2026-12-24, so they're comparable with each other:
 
 - Apple M5, macOS 27.3, Python 3.14.3, Pydantic 2.13.4
-- Code at branch `feat/wal-mutations` (before the faster copy in progress)
+- Code at branch `feat/wal-mutations`. Sections 2, 3 and 5 were rerun after the faster copy landed (same session).
 
 Absolute numbers move a lot between machines and Python versions: the same code ran about 2x slower on another day, and Python 3.14 is about 40% faster than 3.13. Compare numbers within this page, not against your own run.
 
@@ -75,11 +75,11 @@ Columns:
 
 | Operation | µs/op |
 |---|---|
-| `add_node` | 24.8 |
-| `add_edge` | 31.7 |
-| `merge_node` (existing node, conflicting value) | 23.0 |
+| `add_node` | 20.6 |
+| `add_edge` | 22.5 |
+| `merge_node` (existing node, conflicting value) | 14.7 |
 
-Ingest runs at roughly 30,000 to 40,000 operations a second. An LLM extraction takes seconds per chunk, so the database isn't the bottleneck. These numbers include returning a copy of every result (see section 5), which accounts for roughly half of each call.
+Ingest runs at roughly 45,000 to 70,000 operations a second. An LLM extraction takes seconds per chunk, so the database isn't the bottleneck. These numbers include returning a copy of every result (see section 5).
 
 ### Saving and opening
 
@@ -122,10 +122,10 @@ Where opening spends its time, per node or edge:
 
 | Durability | µs/op | vs no log |
 |---|---|---|
-| No log | 20.7 | 1.00x |
-| Buffered | 24.6 | 1.19x |
-| `"normal"` (flush each, fsync every 1,000) | 29.2 | 1.41x |
-| `"full"` (fsync each) | 63.1 | 3.05x |
+| No log | 14.8 | 1.00x |
+| Buffered | 18.7 | 1.26x |
+| `"normal"` (flush each, fsync every 1,000) | 23.4 | 1.58x |
+| `"full"` (fsync each) | 53.7 | 3.63x |
 
 | Record | Count | Average size |
 |---|---|---|
@@ -133,13 +133,13 @@ Where opening spends its time, per node or edge:
 | `add_edge` | 5,000 | 241 bytes |
 | `update_props` | 5,000 | 137 bytes |
 
-- Encoding a record: 2.35 µs. Decoding: 2.89 µs.
-- **Replay: 11.4 µs per record**, so a log of 50,000 records adds about 0.57 s to opening a database.
+- Encoding a record: 2.5 µs. Decoding: 2.9 µs.
+- **Replay: 11.0 µs per record**, so a log of 50,000 records adds about 0.55 s to opening a database.
 - Replaying into a fresh database with a **different namespace** rebuilds identical storage and indexes. Records don't depend on the namespace, as designed.
 
 **Decisions:**
 - Order is check, log, apply: an operation that fails its checks never reaches the log. (An earlier comparison found this costs the same as apply-then-log when the checks run once.)
-- `"normal"` durability by default, about 40% overhead on ingest.
+- `"normal"` durability by default: about 9 µs per operation on top of ingest. The ratio looks higher than before only because ingest itself got faster.
 - Checkpoint every 50,000 records by default, so replay never adds much more than half a second to opening.
 
 ---
@@ -161,28 +161,30 @@ A pure-Python CSR walk (flat offset and neighbor arrays) was 2.15x faster than t
 
 ---
 
-## 5. The cost of returning copies (one-off measurement)
+## 5. The cost of returning copies
 
-Every node, edge and subgraph `SproutDB` returns is a deep copy, so changing a result can never change the database.
-
-| Call | Time |
-|---|---|
-| `get_node` | 6.6 µs |
-| `subgraph` at depth 2 (~22 nodes) | 0.48 ms, of which 0.41 ms is copying |
-| `list_nodes` over 50,000 nodes | 0.33 s |
-| `list_edges` over 100,000 edges | 1.31 s |
-| Ingest workload from section 3 | 20.5 µs/op with copies, 11.6 without |
+Every node, edge and subgraph `SproutDB` returns is a copy, so changing a result can never change the database. Only `props` can be changed in place (ids, names, labels and relation types are immutable), so only `props` is copied, with a pickle round trip. That's safe because SproutDB only unpickles bytes it has just produced from validated JSON data.
 
 Ways to copy one node:
 
 | Method | µs |
 |---|---|
-| `model_copy(deep=True)` (current) | 6.9 |
+| `model_copy(deep=True)` (before) | 6.9 |
 | `model_copy` with a `deepcopy` of `props` | 3.9 |
-| `model_copy` with a pickle round trip of `props` | **2.8** |
+| **`model_copy` with a pickle round trip of `props` (now)** | **2.8** |
 | Pickling the whole model | 7.0 |
 
-**Decision (in progress):** copy only `props` (the only mutable field) with a pickle round trip, which is about 2.4x faster than the current copy. Pickle is safe here because SproutDB only unpickles bytes it just produced from validated JSON data.
+Before and after switching (50,000 nodes, 100,000 edges):
+
+| Call | Deep copy (before) | Pickled props (now) |
+|---|---|---|
+| `get_node` | 6.6 µs | 3.0 µs |
+| `subgraph` at depth 2 | 0.48 ms (0.41 ms copying) | 0.22 ms (0.17 ms copying) |
+| `list_nodes` over 50,000 nodes | 0.33 s | 0.16 s |
+| `list_edges` over 100,000 edges | 1.31 s | 0.49 s |
+| Ingest workload from section 3 | 20.7 µs/op | 14.8 µs/op |
+
+Returning nothing at all would make ingest about 11.6 µs/op, so copying now costs about 3 µs per write.
 
 ---
 

@@ -1,11 +1,12 @@
 # Small helper module for smaller engine operations
+import pickle
 from typing import TypeVar
 from uuid import UUID
 
 from pydantic import BaseModel
 
 from sproutdb.exceptions import AmbiguousNodeNameError, NodeNotFoundError
-from sproutdb.graph import Edge, GraphIndex, GraphStorage, Node
+from sproutdb.graph import Edge, GraphIndex, GraphStorage, Node, SubGraph
 
 # a generic type so basemodel doesn't make users lose typehints.
 T = TypeVar("T", bound=BaseModel)
@@ -13,9 +14,17 @@ T = TypeVar("T", bound=BaseModel)
 
 def copy_obj(obj: T) -> T:
     """
-    Returns a deep copy of a pydantic object. Used to protect direct storage mutations.
+    Returns a copy of pydantic models. `props` is the only mutable field so far so we copy that using pickle to
+    save ingestion/process times. If more mutable fields are added, this needs to update as well.
+    Used to protect direct storage mutations.
     """
-    return obj.model_copy(deep=True)
+    if isinstance(obj, SubGraph):
+        return obj.model_construct(
+            nodes={id: copy_obj(node) for id, node in obj.nodes.items()},
+            edges=[copy_obj(edge) for edge in obj.edges],
+        )
+    
+    return obj.model_copy(update={"props": pickle.loads(pickle.dumps(obj.props, pickle.HIGHEST_PROTOCOL))})
 
 
 class GraphQueries:
