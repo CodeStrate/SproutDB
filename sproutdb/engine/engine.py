@@ -16,7 +16,7 @@ from sproutdb.exceptions import (
 from sproutdb.graph import Edge, GraphIndex, GraphStorage, Node, StrictJson, SubGraph, edge_id
 from sproutdb.persistence import EdgeRecord, NodeRecord, Snapshot, read_snapshot, write_snapshot
 from sproutdb.traversal import GraphTraversal
-from sproutdb.utils import PropPath, as_prop_path, copy_obj, load_or_create_namespace
+from sproutdb.utils import PropPath, as_prop_path, load_or_create_namespace
 
 from .mutations import (
     AddEdge,
@@ -32,7 +32,7 @@ from .mutations import (
     UnpinProp,
     UpdateProps,
 )
-from .queries import GraphQueries
+from .queries import GraphQueries, copy_obj
 
 
 class SproutDB:
@@ -46,10 +46,10 @@ class SproutDB:
         self._path = None if path is None else os.path.abspath(os.path.expanduser(path))
         self._namespace = uuid4() if path is None else load_or_create_namespace(self._path)
         self._seq = 0  # last WAL record; 0 until WAL is added
-        self.store = GraphStorage()
-        self.index = GraphIndex(self.store)
-        self._queries = GraphQueries(self.index, self.store)
-        self._traversal = GraphTraversal(self.index)
+        self._store = GraphStorage()
+        self._index = GraphIndex(self._store)
+        self._queries = GraphQueries(self._index, self._store)
+        self._traversal = GraphTraversal(self._index)
         if path is not None:
             snapshot = read_snapshot(self._path)
             if snapshot is not None:
@@ -70,13 +70,13 @@ class SproutDB:
                 path=file, reason=f"namespace {snapshot.namespace} doesn't match namespace.uuid {self._namespace}"
             )
         try:
-            self.store._restore(
+            self._store._restore(
                 ((r.node, r.counts, r.pins) for r in snapshot.nodes),
                 ((r.edge, r.counts, r.pins) for r in snapshot.edges),
             )
         except (DuplicateNodeError, DuplicateEdgeError, NodeNotFoundError) as e:
             raise SnapshotError(file, str(e)) from e
-        self.index.rebuild()
+        self._index.rebuild()
         self._seq = snapshot.seq
 
     # build a snapshot checkpoint
@@ -87,7 +87,7 @@ class SproutDB:
         """
         if self._path is None:
             raise ValueError("this SproutDB instance is in-memory; open it with SproutDB(path=...) to persist.")
-        nodes, edges = self.store._export()
+        nodes, edges = self._store._export()
         snapshot = Snapshot(
             format="sproutdb-snapshot",
             version=1,
@@ -114,10 +114,10 @@ class SproutDB:
 
     # run mutations helper
     def _run(self, operation: Operation):
-        prepared_op = operation.check(self.index)
+        prepared_op = operation.check(self._index)
         # TODO: WAL append (seq, op) here.
         # No failed checks are logged; neither apply must raise once the WAL record is written
-        return operation.apply(self.index, prepared_op)
+        return operation.apply(self._index, prepared_op)
 
     # -- node operations --
     def add_node(self, name: str, label: str, props: dict | None = None) -> Node:
@@ -125,13 +125,13 @@ class SproutDB:
         return copy_obj(self._run(AddNode(node=node)))
 
     def get_node(self, node_id: UUID) -> Node:
-        return copy_obj(self.store._find_node(node_id))
+        return copy_obj(self._store._find_node(node_id))
 
     def list_nodes(self) -> list[Node]:
-        return [copy_obj(node) for node in self.store._nodes.values()]
+        return [copy_obj(node) for node in self._store._nodes.values()]
 
     def has_node(self, node_id: UUID) -> bool:
-        return node_id in self.store._nodes
+        return node_id in self._store._nodes
 
     def find_node(self, node_name: str) -> Node:
         return copy_obj(self._queries.find_node(node_name))
@@ -185,35 +185,35 @@ class SproutDB:
         return copy_obj(self._run(AddEdge(edge=edge)))
 
     def get_edge(self, src_id: UUID, relation_type: str, dst_id: UUID) -> Edge:
-        self.store._require_endpoints(src_id, dst_id)
-        return copy_obj(self.store._find_edge((src_id, relation_type, dst_id)))
+        self._store._require_endpoints(src_id, dst_id)
+        return copy_obj(self._store._find_edge((src_id, relation_type, dst_id)))
 
     def list_edges(self) -> list[Edge]:
-        return [copy_obj(edge) for _, edge in self.store._iter_edges()]
+        return [copy_obj(edge) for _, edge in self._store._iter_edges()]
 
     def get_neighbors(self, node_id: UUID) -> dict[UUID, dict[str, Edge]]:
         return {
             other: {rel: copy_obj(e) for rel, e in by_rel.items()}
-            for other, by_rel in self.index.get_neighbors(node_id).items()
+            for other, by_rel in self._index.get_neighbors(node_id).items()
         }
 
     def get_neighbors_by_relation_type(self, node_id: UUID, relation_type: str) -> list[UUID]:
-        return list(self.index.get_neighbors_by_relation_type(node_id, relation_type))
+        return list(self._index.get_neighbors_by_relation_type(node_id, relation_type))
 
     def get_neighbor_edges_by_relation_type(self, node_id: UUID, relation_type: str) -> dict[UUID, Edge]:
         return {
             dst: copy_obj(edge)
-            for dst, edge in self.index.get_neighbor_edges_by_relation_type(node_id, relation_type).items()
+            for dst, edge in self._index.get_neighbor_edges_by_relation_type(node_id, relation_type).items()
         }
 
     def get_predecessors(self, node_id: UUID) -> dict[UUID, dict[str, Edge]]:
         return {
             other: {rel: copy_obj(e) for rel, e in by_rel.items()}
-            for other, by_rel in self.index.get_predecessors(node_id).items()
+            for other, by_rel in self._index.get_predecessors(node_id).items()
         }
 
     def get_predecessors_by_relation_type(self, node_id: UUID, relation_type: str) -> list[UUID]:
-        return list(self.index.get_predecessors_by_relation_type(node_id, relation_type))
+        return list(self._index.get_predecessors_by_relation_type(node_id, relation_type))
 
     def get_edges_by_relation_type(self, relation_type: str) -> list[Edge]:
         return [copy_obj(e) for e in self._queries.get_edges_by_relation_type(relation_type)]
