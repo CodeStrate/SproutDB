@@ -16,7 +16,7 @@ from sproutdb.exceptions import (
 from sproutdb.graph import Edge, GraphIndex, GraphStorage, Node, StrictJson, SubGraph, edge_id
 from sproutdb.persistence import EdgeRecord, NodeRecord, Snapshot, read_snapshot, write_snapshot
 from sproutdb.traversal import GraphTraversal
-from sproutdb.utils import PropPath, as_prop_path, load_or_create_namespace
+from sproutdb.utils import PropPath, as_prop_path, copy_obj, load_or_create_namespace
 
 from .mutations import (
     AddEdge,
@@ -122,35 +122,35 @@ class SproutDB:
     # -- node operations --
     def add_node(self, name: str, label: str, props: dict | None = None) -> Node:
         node = Node(name=name, label=label, props=props or {})
-        return self._run(AddNode(node=node))
+        return copy_obj(self._run(AddNode(node=node)))
 
     def get_node(self, node_id: UUID) -> Node:
-        return self.store._find_node(node_id)
+        return copy_obj(self.store._find_node(node_id))
 
     def list_nodes(self) -> list[Node]:
-        return [node for node in self.store._nodes.values()]
+        return [copy_obj(node) for node in self.store._nodes.values()]
 
     def has_node(self, node_id: UUID) -> bool:
         return node_id in self.store._nodes
 
     def find_node(self, node_name: str) -> Node:
-        return self._queries.find_node(node_name)
+        return copy_obj(self._queries.find_node(node_name))
 
     def find_nodes(self, node_name: str) -> list[Node]:
-        return self._queries.find_nodes(node_name)
+        return [copy_obj(n) for n in self._queries.find_nodes(node_name)]
 
     def get_nodes_by_label(self, label: str) -> list[Node]:
-        return self._queries.get_nodes_by_label(label)
+        return [copy_obj(n) for n in self._queries.get_nodes_by_label(label)]
 
     def get_node_label(self, node_id: UUID) -> str:
         return self._queries.get_node_label(node_id)
 
     def merge_node(self, name: str, label: str, props: dict | None = None) -> Node:
-        candidates = list(filter(lambda n: n.label == label, self.find_nodes(name)))
+        candidates = list(filter(lambda n: n.label == label, self._queries.find_nodes(name)))
         if len(candidates) > 1:
-            raise AmbiguousNodeNameError(name, candidates)
+            raise AmbiguousNodeNameError(name, [copy_obj(c) for c in candidates])
         node_id = candidates[0].id if candidates else uuid4()
-        return self._run(MergeNode(node=Node(id=node_id, name=name, label=label, props=props or {})))
+        return copy_obj(self._run(MergeNode(node=Node(id=node_id, name=name, label=label, props=props or {}))))
 
     def update_node_props(self, node_id: UUID, props: dict) -> Node:
         self._run(UpdateProps(target=NodeReference(node_id=node_id), props=props))
@@ -182,32 +182,41 @@ class SproutDB:
     def add_edge(self, src_id: UUID, dst_id: UUID, relation_type: str, props: dict | None = None) -> Edge:
         e_id = edge_id(self._namespace, src_id, relation_type, dst_id)
         edge = Edge(id=e_id, src_id=src_id, dst_id=dst_id, relation_type=relation_type, props=props or {})
-        return self._run(AddEdge(edge=edge))
+        return copy_obj(self._run(AddEdge(edge=edge)))
 
     def get_edge(self, src_id: UUID, relation_type: str, dst_id: UUID) -> Edge:
         self.store._require_endpoints(src_id, dst_id)
-        return self.store._find_edge((src_id, relation_type, dst_id))
+        return copy_obj(self.store._find_edge((src_id, relation_type, dst_id)))
 
     def list_edges(self) -> list[Edge]:
-        return [edge for _, edge in self.store._iter_edges()]
+        return [copy_obj(edge) for _, edge in self.store._iter_edges()]
 
     def get_neighbors(self, node_id: UUID) -> dict[UUID, dict[str, Edge]]:
-        return self.index.get_neighbors(node_id)
+        return {
+            other: {rel: copy_obj(e) for rel, e in by_rel.items()}
+            for other, by_rel in self.index.get_neighbors(node_id).items()
+        }
 
     def get_neighbors_by_relation_type(self, node_id: UUID, relation_type: str) -> list[UUID]:
-        return self.index.get_neighbors_by_relation_type(node_id, relation_type)
+        return list(self.index.get_neighbors_by_relation_type(node_id, relation_type))
 
     def get_neighbor_edges_by_relation_type(self, node_id: UUID, relation_type: str) -> dict[UUID, Edge]:
-        return self.index.get_neighbor_edges_by_relation_type(node_id, relation_type)
+        return {
+            dst: copy_obj(edge)
+            for dst, edge in self.index.get_neighbor_edges_by_relation_type(node_id, relation_type).items()
+        }
 
     def get_predecessors(self, node_id: UUID) -> dict[UUID, dict[str, Edge]]:
-        return self.index.get_predecessors(node_id)
+        return {
+            other: {rel: copy_obj(e) for rel, e in by_rel.items()}
+            for other, by_rel in self.index.get_predecessors(node_id).items()
+        }
 
     def get_predecessors_by_relation_type(self, node_id: UUID, relation_type: str) -> list[UUID]:
-        return self.index.get_predecessors_by_relation_type(node_id, relation_type)
+        return list(self.index.get_predecessors_by_relation_type(node_id, relation_type))
 
     def get_edges_by_relation_type(self, relation_type: str) -> list[Edge]:
-        return self._queries.get_edges_by_relation_type(relation_type)
+        return [copy_obj(e) for e in self._queries.get_edges_by_relation_type(relation_type)]
 
     def update_edge_props(self, src_id: UUID, relation_type: str, dst_id: UUID, props: dict) -> Edge:
         target = EdgeReference(src_id=src_id, relation_type=relation_type, dst_id=dst_id)
@@ -267,6 +276,8 @@ class SproutDB:
         max_nodes: int | None = None,
         relation_type: str | None = None,
     ) -> SubGraph:
-        return self._traversal.subgraph(
-            seeds=seeds, depth=depth, direction=direction, max_nodes=max_nodes, relation_type=relation_type
+        return copy_obj(
+            self._traversal.subgraph(
+                seeds=seeds, depth=depth, direction=direction, max_nodes=max_nodes, relation_type=relation_type
+            )
         )

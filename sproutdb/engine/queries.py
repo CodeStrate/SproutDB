@@ -3,6 +3,7 @@ from uuid import UUID
 
 from sproutdb.exceptions import AmbiguousNodeNameError, NodeNotFoundError
 from sproutdb.graph import Edge, GraphIndex, GraphStorage, Node
+from sproutdb.utils import copy_obj
 
 
 class GraphQueries:
@@ -26,7 +27,7 @@ class GraphQueries:
         if not matches:
             raise NodeNotFoundError(name=node_name)
         if len(matches) > 1:
-            raise AmbiguousNodeNameError(node_name, matches)
+            raise AmbiguousNodeNameError(node_name, [copy_obj(m) for m in matches])
 
         return matches[0]
 

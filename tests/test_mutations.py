@@ -125,10 +125,10 @@ class TestAddNodeRecord:
         with pytest.raises(ValidationError):
             AddNode(node=Node(**{"name": "Acme", "label": "Org", **fields}))
 
-    def test_returns_the_stored_node(self):
+    def test_returns_current_node(self):
         db = SproutDB()
         node = db.add_node("Acme", "Org")
-        assert node is db.get_node(node.id)
+        assert node == db.get_node(node.id)
 
 
 class TestAddEdgeRecord:
@@ -166,12 +166,13 @@ class TestAddEdgeRecord:
             db.add_edge(src, dst, "r")
         assert state(db) == before
 
-    def test_existing_edge_returns_the_stored_edge_with_merged_props(self, pair):
+    def test_existing_edge_returns_merged_edge_props(self, pair):
         """Regression guard: apply must return what the index stored, not the incoming edge."""
         db, a, b = pair
         first = db.add_edge(a.id, b.id, "r", {"chunk_ids": [1]})
         again = db.add_edge(a.id, b.id, "r", {"chunk_ids": [2]})
-        assert again is first is db.get_edge(a.id, "r", b.id)
+        assert again.id == first.id
+        assert again == db.get_edge(a.id, "r", b.id)
         assert again.props == {"chunk_ids": [1, 2]}
 
     def test_invalid_props_are_rejected_when_the_record_is_built(self, pair):
@@ -188,14 +189,16 @@ class TestMergeNodeRecord:
         db.add_node("acme", "Org")  # now the name alone is ambiguous
         record = MergeNode(node=Node(id=first.id, name="ACME", label="Org", props={"x": 1}))
         merged = db._run(adapter.validate_json(record.model_dump_json()))
-        assert merged is first and first.props == {"x": 1}
+        assert merged.id == first.id
+        assert merged.props == {"x": 1}
+        assert db.get_node(first.id) == merged
 
     def test_unknown_id_creates_the_node_with_that_id(self):
         db = SproutDB()
         node_id = uuid4()
         created = db._run(MergeNode(node=Node(id=node_id, name="Acme", label="Org", props={"x": 1})))
-        assert created.id == node_id and db.get_node(node_id) is created
-        assert db.find_node("acme") is created
+        assert created.id == node_id and db.get_node(node_id) == created
+        assert db.find_node("acme") == created
 
     def test_merge_keeps_the_stored_name_and_label(self):
         db = SproutDB()

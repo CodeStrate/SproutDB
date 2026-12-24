@@ -60,10 +60,10 @@ def pins(db, node_id):
 
 
 class TestUpdateNodeProps:
-    def test_returns_the_stored_node_with_merged_props(self, follows):
+    def test_returns_merged_node_props(self, follows):
         db, alice, _ = follows
         returned = db.update_node_props(alice.id, {"city": "Pune"})
-        assert returned is db.get_node(alice.id)
+        assert returned == db.get_node(alice.id)
         assert returned.props == {"age": 30, "city": "Pune"}
 
     def test_does_not_overwrite_on_a_single_conflict(self, follows):
@@ -125,10 +125,10 @@ class TestSetNodeProp:
 
 
 class TestEdgeProps:
-    def test_update_merges_and_returns_the_stored_edge(self, follows):
+    def test_update_merges_and_returns_current_edge(self, follows):
         db, alice, bob = follows
         returned = db.update_edge_props(alice.id, "follows", bob.id, {"since": 2020})
-        assert returned is db.get_edge(alice.id, "follows", bob.id)
+        assert returned == db.get_edge(alice.id, "follows", bob.id)
         assert returned.props == {"weight": 1, "since": 2020}
 
     def test_set_pins_and_is_visible_from_both_directions(self, follows):
@@ -227,7 +227,7 @@ class TestPinNode:
     def test_pins_without_changing_the_value(self, acme):
         db, node = acme
         returned = db.pin_node_prop(node.id, "founded")
-        assert returned is db.get_node(node.id)
+        assert returned == db.get_node(node.id)
         assert returned.props["founded"] == 2015
         assert ("founded",) in pins(db, node.id)
 
@@ -295,7 +295,7 @@ class TestAlreadyPinned:
         with pytest.warns(AlreadyPinnedWarning) as record:
             returned = db.pin_node_prop(node.id, "founded")
         assert storage_state(db.store) == before
-        assert returned is db.get_node(node.id)
+        assert returned == db.get_node(node.id)
         warning = record[0].message
         assert isinstance(warning, SproutDBWarning)
         assert warning.path == ("founded",)
@@ -368,10 +368,10 @@ class TestPinEdge:
         db.add_edge(a.id, b.id, "follows", {"since": 2019})
         return db, a, b
 
-    def test_pins_and_returns_the_stored_edge(self, edge):
+    def test_pins_and_returns_current_edge(self, edge):
         db, a, b = edge
         returned = db.pin_edge_prop(a.id, "follows", b.id, "since")
-        assert returned is db.get_edge(a.id, "follows", b.id)
+        assert returned == db.get_edge(a.id, "follows", b.id)
         for _ in range(3):
             db.update_edge_props(a.id, "follows", b.id, {"since": 2020})
         assert db.get_edge(a.id, "follows", b.id).props["since"] == 2019
@@ -425,7 +425,7 @@ class TestUnpinNode:
         db, node = pinned
         returned = db.unpin_node_prop(node.id, "founded")
         assert ("founded",) not in pins(db, node.id)
-        assert returned is db.get_node(node.id)
+        assert returned == db.get_node(node.id)
         assert returned.props["founded"] == 2015
 
     def test_next_merge_revotes_with_votes_cast_while_pinned(self, pinned):
@@ -617,10 +617,10 @@ class TestUnpinEdge:
             db.update_edge_props(a.id, "follows", b.id, {"since": 2019})
         return db, a, b
 
-    def test_removes_the_pin_and_returns_the_stored_edge(self, edge):
+    def test_removes_the_pin_and_returns_current_edge(self, edge):
         db, a, b = edge
         returned = db.unpin_edge_prop(a.id, "follows", b.id, "since")
-        assert returned is db.get_edge(a.id, "follows", b.id)
+        assert returned == db.get_edge(a.id, "follows", b.id)
         assert returned.props["since"] == 2020
         assert db.store._edge_pins[(a.id, "follows", b.id)] == set()
 

@@ -56,17 +56,20 @@ class TestMergeNode:
         first = db.merge_node("Acme", "Org", {"founded": 2015})
         before = dict(db.store._node_counts[first.id])
         again = db.merge_node("acme", "Org")
-        assert again is first and again.props == {"founded": 2015}
+        assert again == first and again.props == {"founded": 2015}
         assert db.store._node_counts[first.id] == before  # no extra votes
 
     def test_new_node_without_props(self, db):
         node = db.merge_node("Acme", "Org")
-        assert node.props == {} and db.get_node(node.id) is node
+        assert node.props == {} and db.get_node(node.id) == node
 
-    def test_returns_the_stored_node(self, db):
+    def test_returns_current_node(self, db):
         first = db.merge_node("Acme", "Org")
-        assert first is db.get_node(first.id)
-        assert db.merge_node("acme", "Org", {"x": 1}) is first
+        assert first == db.get_node(first.id)
+        merged = db.merge_node("acme", "Org", {"x": 1})
+        assert merged.id == first.id
+        assert merged == db.get_node(first.id)
+        assert merged.props == {"x": 1}
 
     def test_same_name_different_label_are_separate_entities(self, db):
         company = db.merge_node("Apple", "Company")
@@ -101,7 +104,7 @@ class TestMergeNode:
 class TestFindNode:
     def test_ignores_case_and_whitespace(self, db):
         node = db.add_node("Acme Corp", "Org")
-        assert db.find_node("  acme   corp ") is node
+        assert db.find_node("  acme   corp ") == node
 
     def test_miss_reports_the_queried_name(self, db):
         with pytest.raises(NodeNotFoundError) as exc:
@@ -117,18 +120,18 @@ class TestFindNode:
 
 
 class TestAddEdgeReturn:
-    def test_new_edge_returns_the_stored_edge(self, db):
+    def test_new_edge_returns_current_edge(self, db):
         a, b = db.add_node("A", "P"), db.add_node("B", "P")
         returned = db.add_edge(a.id, b.id, "follows", {"chunks": [1]})
-        assert returned is db.get_edge(a.id, "follows", b.id)
+        assert returned == db.get_edge(a.id, "follows", b.id)
 
-    def test_duplicate_returns_the_stored_edge_with_merged_props(self, db):
+    def test_duplicate_returns_merged_edge_props(self, db):
         """Regression: the duplicate path returned the discarded incoming Edge,
         so callers saw only the incoming props, not the merged result."""
         a, b = db.add_node("A", "P"), db.add_node("B", "P")
         db.add_edge(a.id, b.id, "follows", {"chunks": [1]})
         returned = db.add_edge(a.id, b.id, "follows", {"chunks": [2]})
-        assert returned is db.get_edge(a.id, "follows", b.id)
+        assert returned == db.get_edge(a.id, "follows", b.id)
         assert returned.props == {"chunks": [1, 2]}
 
 
@@ -154,12 +157,12 @@ class TestListAll:
         assert db.list_nodes() == []
         assert db.list_edges() == []
 
-    def test_returns_the_stored_objects(self, follows):
+    def test_returns_current_nodes_and_edges(self, follows):
         db, alice, bob = follows
         assert {n.id for n in db.list_nodes()} == {alice.id, bob.id}
-        assert all(n is db.get_node(n.id) for n in db.list_nodes())
+        assert all(n == db.get_node(n.id) for n in db.list_nodes())
         (edge,) = db.list_edges()
-        assert edge is db.get_edge(alice.id, "follows", bob.id)
+        assert edge == db.get_edge(alice.id, "follows", bob.id)
 
     def test_parallel_relations_and_self_loops_are_each_listed(self, follows):
         db, alice, bob = follows
@@ -253,7 +256,7 @@ class TestRemoveNode:
         db.remove_node(alice.id)
         again = db.merge_node("Alice", "Person")
         assert again.id != alice.id
-        assert db.find_node("alice") is again
+        assert db.find_node("alice") == again
 
     def test_unknown_node_raises_and_changes_nothing(self, team):
         db, *_ = team
