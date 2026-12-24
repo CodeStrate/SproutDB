@@ -62,7 +62,7 @@ class TestEdgeIds:
         src, dst = uuid4(), uuid4()
         # same namespace + same triple must give the same id, which is what lets a
         # reopened database recognise an edge it already stored
-        assert first._edge_ops.namespace == second._edge_ops.namespace
+        assert first._namespace == second._namespace
         assert uuid5(first._namespace, f"{src}:r:{dst}") == uuid5(second._namespace, f"{src}:r:{dst}")
 
     def test_hand_built_edges_use_a_fixed_fallback_and_need_no_file(self):

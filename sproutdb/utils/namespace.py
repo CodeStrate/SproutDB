@@ -3,6 +3,9 @@ from uuid import UUID, uuid4
 
 
 def load_or_create_namespace(path: str) -> UUID:
+    """Return the namespace UUID stored in path/namespace.uuid, creating the folder and the
+    file on first open. Edge ids are derived from it, so it must stay with the data.
+    """
     os.makedirs(path, exist_ok=True)
     NS_FILE = os.path.join(path, "namespace.uuid")
     try:

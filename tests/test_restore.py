@@ -71,15 +71,15 @@ def populated():
 class TestRoundTrip:
     def test_storage_comes_back_identical(self, populated):
         db, *_ = populated
-        assert storage_state(restored_from(db.store).store) == storage_state(db.store)
+        assert storage_state(restored_from(db._store).store) == storage_state(db._store)
 
     def test_indexes_come_back_identical(self, populated):
         db, *_ = populated
-        assert index_state(restored_from(db.store)) == index_state(db.index)
+        assert index_state(restored_from(db._store)) == index_state(db._index)
 
     def test_restored_graph_passes_every_consistency_check(self, populated):
         db, *_ = populated
-        restored = restored_from(db.store)
+        restored = restored_from(db._store)
         assert_storage_consistent(restored.store)
         assert_index_consistent(restored)
 
@@ -95,8 +95,8 @@ class TestRoundTrip:
         )
         index.rebuild()
 
-        assert storage_state(index.store) == storage_state(db.store)
-        assert index_state(index) == index_state(db.index)
+        assert storage_state(index.store) == storage_state(db._store)
+        assert index_state(index) == index_state(db._index)
 
     def test_empty_graph(self):
         restored = restored_from(GraphStorage())
@@ -109,20 +109,20 @@ class TestRestoredGraphKeepsWorking:
 
     def test_votes_continue_from_the_saved_counts(self, populated):
         db, _, sam = populated  # age: 38 vs 39 tied 1-1, current 38
-        store = restored_from(db.store).store
+        store = restored_from(db._store).store
         store._update_node_props(sam.id, {"age": 39})  # 2-1 only if the saved votes came back
         assert store._nodes[sam.id].props["age"] == 39
 
     def test_pins_still_block_merges(self, populated):
         db, openai, _ = populated
-        store = restored_from(db.store).store
+        store = restored_from(db._store).store
         for _ in range(3):
             store._update_node_props(openai.id, {"address": {"city": "NYC"}})
         assert store._nodes[openai.id].props["address"]["city"] == "San Francisco"
 
     def test_edge_pins_survive(self, populated):
         db, openai, sam = populated
-        store = restored_from(db.store).store
+        store = restored_from(db._store).store
         key = (sam.id, "ceo_of", openai.id)
         for _ in range(3):
             store._update_edge_props(key, {"since": 1999})
@@ -130,18 +130,18 @@ class TestRestoredGraphKeepsWorking:
 
     def test_names_resolve_case_insensitively(self, populated):
         db, *_ = populated
-        store = restored_from(db.store).store
+        store = restored_from(db._store).store
         assert len(store._ids_for_name("  OPENAI ")) == 2
 
     def test_removal_still_keeps_everything_consistent(self, populated):
         db, openai, _ = populated
-        index = restored_from(db.store)
+        index = restored_from(db._store)
         index.remove_node(openai.id)
         assert_index_consistent(index)
 
     def test_new_edges_can_be_added(self, populated):
         db, openai, sam = populated
-        index = restored_from(db.store)
+        index = restored_from(db._store)
         index.add_edge(Edge(src_id=openai.id, dst_id=sam.id, relation_type="employs"))
         assert_index_consistent(index)
 
@@ -152,12 +152,12 @@ class TestRestoreRejectsBadInput:
         target = GraphStorage()
         target._add_node(Node(name="Existing", label="X"))
         with pytest.raises(StorageNotEmptyError) as exc:
-            target._restore(node_tuples(db.store), edge_tuples(db.store))
+            target._restore(node_tuples(db._store), edge_tuples(db._store))
         assert exc.value.count == 1
 
     def test_duplicate_node_id(self, populated):
         db, *_ = populated
-        nodes = node_tuples(db.store)
+        nodes = node_tuples(db._store)
         with pytest.raises(DuplicateNodeError):
             GraphStorage()._restore(nodes + nodes[:1], [])
 
@@ -166,14 +166,14 @@ class TestRestoreRejectsBadInput:
         ghost = uuid4()
         orphan = (Edge(src_id=openai.id, dst_id=ghost, relation_type="r"), {}, set())
         with pytest.raises(NodeNotFoundError) as exc:
-            GraphStorage()._restore(node_tuples(db.store), [orphan])
+            GraphStorage()._restore(node_tuples(db._store), [orphan])
         assert exc.value.node_id == ghost
 
     def test_duplicate_edge_triple(self, populated):
         db, *_ = populated
-        edges = edge_tuples(db.store)
+        edges = edge_tuples(db._store)
         with pytest.raises(DuplicateEdgeError):
-            GraphStorage()._restore(node_tuples(db.store), edges + edges[:1])
+            GraphStorage()._restore(node_tuples(db._store), edges + edges[:1])
 
 
 class TestRebuild:
@@ -195,15 +195,15 @@ class TestRebuild:
 
     def test_clears_stale_entries(self, populated):
         db, openai, _ = populated
-        clean = index_state(db.index)
-        db.index.relation_index["phantom"][openai.id].append(uuid4())
-        db.index.label_to_node_index["Ghost"].append(uuid4())
-        db.index.rebuild()
-        assert index_state(db.index) == clean
+        clean = index_state(db._index)
+        db._index.relation_index["phantom"][openai.id].append(uuid4())
+        db._index.label_to_node_index["Ghost"].append(uuid4())
+        db._index.rebuild()
+        assert index_state(db._index) == clean
 
     def test_is_idempotent(self, populated):
         db, *_ = populated
-        db.index.rebuild()
-        once = index_state(db.index)
-        db.index.rebuild()
-        assert index_state(db.index) == once
+        db._index.rebuild()
+        once = index_state(db._index)
+        db._index.rebuild()
+        assert index_state(db._index) == once

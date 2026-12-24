@@ -32,6 +32,10 @@ class GraphStorage:
         self._edge_pins: dict[EdgeKey, set[PropPath]] = {}
 
     def _add_node(self, node: Node) -> None:
+        """Insert a new node and seed its vote counts from its initial props.
+
+        Raises DuplicateNodeError if the id already exists.
+        """
         if node.id in self._nodes:
             raise DuplicateNodeError(node.id)
 
@@ -48,6 +52,11 @@ class GraphStorage:
         self._succ[node.id]
 
     def _add_edge(self, edge: Edge) -> Edge:
+        """Insert an edge into _succ and _pred (one shared object), or merge its props into the
+        existing (src, relation, dst) edge. Returns the stored edge.
+
+        Raises KeyError if either endpoint is missing.
+        """
         if edge.src_id not in self._nodes or edge.dst_id not in self._nodes:
             raise KeyError("Both edge endpoints must exist in the graph.")
 
@@ -83,6 +92,7 @@ class GraphStorage:
         return self._pred.get(node_id, {})
 
     def _require_endpoints(self, src_id: UUID, dst_id: UUID) -> None:
+        """Raise NodeNotFoundError naming the first missing endpoint."""
         # name the exact missing node instead of reporting a generic missing edge
         if src_id not in self._nodes:
             raise NodeNotFoundError(node_id=src_id)
@@ -90,12 +100,14 @@ class GraphStorage:
             raise NodeNotFoundError(node_id=dst_id)
 
     def _find_node(self, node_id: UUID) -> Node:
+        """Return the stored node, or raise NodeNotFoundError."""
         node = self._nodes.get(node_id)
         if node is None:
             raise NodeNotFoundError(node_id)
         return node
 
     def _find_edge(self, key: EdgeKey) -> Edge:
+        """Return the stored edge for key, or raise EdgeNotFoundError. Never creates entries."""
         src_id, relation_type, dst_id = key
         edge = self._succ.get(src_id, {}).get(dst_id, {}).get(relation_type)
         if edge is None:
@@ -103,6 +115,10 @@ class GraphStorage:
         return edge
 
     def _remove_edge(self, key: EdgeKey) -> None:
+        """Delete an edge from both maps with its counts and pins, pruning emptied inner dicts.
+
+        Raises EdgeNotFoundError before changing anything.
+        """
         src_id, relation_type, dst_id = key
         # find the edge
         self._find_edge(key)
@@ -125,6 +141,11 @@ class GraphStorage:
             del self._pred[dst_id][src_id]
 
     def _remove_node(self, node_id: UUID) -> set[EdgeKey]:
+        """Delete a node, every edge touching it (both directions, self-loops once), its counts,
+        pins and name entry. Returns the removed edge keys so the index can drop them too.
+
+        Raises NodeNotFoundError before changing anything.
+        """
         node = self._find_node(node_id)
         node_edge_keys = set()
 
@@ -153,12 +174,16 @@ class GraphStorage:
         return node_edge_keys
 
     def _update_node_props(self, node_id: UUID, props: dict) -> None:
+        """Validate props and merge them into the node: lists gain new items, dicts merge by key,
+        other values go to a majority vote. Pinned paths are left alone.
+        """
         node = self._find_node(node_id)
 
         props = props_adapter.validate_python(props)
         node.props = merge_props(node.props, props, self._node_counts[node_id], self._node_pins[node_id])
 
     def _update_edge_props(self, key: EdgeKey, props: dict) -> None:
+        """Validate props and merge them into the edge, with the same rules as _update_node_props."""
         # same shape as remove edge
         edge = self._find_edge(key)
 
@@ -166,6 +191,11 @@ class GraphStorage:
         edge.props = merge_props(edge.props, props, self._edge_counts[key], self._edge_pins[key])
 
     def _set_node_prop(self, node_id: UUID, path: PropPath, value: Any):
+        """Replace the value at path, validate the result, then pin the path.
+
+        Raises before changing anything if the node is missing, a level isn't a dict, or the
+        result isn't valid JSON props.
+        """
         node = self._find_node(node_id)
         new_props = set_prop_at(node.props, path, value)
         props_adapter.validate_python(new_props)
@@ -173,6 +203,9 @@ class GraphStorage:
         self._node_pins[node_id].add(path)
 
     def _set_edge_prop(self, key: EdgeKey, path: PropPath, value: Any):
+        """Replace the value at path on an edge, validate the result, then pin the path.
+        Same failure rules as _set_node_prop.
+        """
         edge = self._find_edge(key)
         new_props = set_prop_at(edge.props, path, value)
         props_adapter.validate_python(new_props)
@@ -180,11 +213,13 @@ class GraphStorage:
         self._edge_pins[key].add(path)
 
     def _ids_for_name(self, name: str) -> list[UUID]:
+        """Ids of nodes whose normalized name matches, as a copy that's safe to modify."""
         ids = self._name_idx.get(normalize_name(name), [])
         return list(ids)
 
     # helper to get all graph edges
     def _iter_edges(self) -> list[tuple[EdgeKey, Edge]]:
+        """Every stored edge with its key, walking _succ so each edge appears once."""
         all_edges = []
         for by_dst in self._succ.values():
             for by_rel in by_dst.values():
@@ -197,7 +232,9 @@ class GraphStorage:
     def _export(
         self,
     ) -> tuple[list[tuple[Node, VoteCounts, set[PropPath]]], list[tuple[Edge, VoteCounts, set[PropPath]]]]:
-
+        """Nodes and edges with their vote counts and pins, for writing a snapshot.
+        Returns the live objects, not copies.
+        """
         node_record: list[tuple[Node, VoteCounts, set[PropPath]]] = []
         for node_id, node in self._nodes.items():
             node_record.append((node, self._node_counts[node_id], self._node_pins[node_id]))
@@ -215,6 +252,12 @@ class GraphStorage:
         nodes: Iterable[tuple[Node, VoteCounts, set[PropPath]]],
         edges: Iterable[tuple[Edge, VoteCounts, set[PropPath]]],
     ) -> None:
+        """Bulk-load an already validated snapshot into empty storage, keeping its counts and pins
+        as saved (nothing is re-voted). Rebuild the indexes afterwards.
+
+        Raises StorageNotEmptyError, DuplicateNodeError, DuplicateEdgeError, or NodeNotFoundError
+        for an edge whose endpoint is missing.
+        """
         if self._nodes != {}:
             raise StorageNotEmptyError(count=len(self._nodes))
 

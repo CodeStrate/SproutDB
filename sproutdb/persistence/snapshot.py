@@ -9,6 +9,7 @@ from .schemas import Snapshot
 
 # helper for durable renames
 def _fsync_dir(path: str) -> None:
+    """fsync (force write) a directory so a rename inside it survives power loss. No-op on Windows."""
     if os.name == "nt":
         return  # Windows can't open a directory for fsync
     fd = os.open(path, os.O_RDONLY)
@@ -19,6 +20,9 @@ def _fsync_dir(path: str) -> None:
 
 
 def write_snapshot(path: str, snapshot: Snapshot) -> None:
+    """Atomically write path/snapshot.json: temp file, fsync, os.replace, then fsync the folder.
+    On any failure the temp file is removed and the previous snapshot stays intact.
+    """
     final = os.path.join(path, "snapshot.json")
     tmp = final + ".tmp"
     try:
@@ -35,6 +39,11 @@ def write_snapshot(path: str, snapshot: Snapshot) -> None:
 
 
 def read_snapshot(path) -> Snapshot | None:
+    """Load and validate path/snapshot.json, or return None if there isn't one.
+
+    Raises SnapshotError naming the first problem if the file is damaged or has an
+    unsupported format or version.
+    """
     final = os.path.join(path, "snapshot.json")
     if not os.path.exists(final):
         return None

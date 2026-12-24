@@ -3,7 +3,7 @@ from collections import deque
 from typing import Literal
 from uuid import UUID
 
-from sproutdb.exceptions import NegativeWeightError, NodeNotFoundError
+from sproutdb.exceptions import InvalidWeightError, NegativeWeightError, NodeNotFoundError
 from sproutdb.graph import Edge, GraphIndex, Node, SubGraph
 
 
@@ -13,6 +13,9 @@ class GraphTraversal:
 
     # helper for neighbors / predecessors
     def _next_nodes(self, node_id: UUID, relation_type: str | None, direction: str) -> list[UUID]:
+        """Ids one hop from node_id in direction ("out", "in" or "both"), optionally only along
+        relation_type. With "both" a node can appear twice.
+        """
         next_nodes = []
         if direction in ("out", "both"):
             if relation_type is None:
@@ -36,7 +39,12 @@ class GraphTraversal:
         direction: str = "out",
         relation_type: str | None = None,
     ) -> dict[UUID, int]:
+        """Breadth-first walk from every start at once.
 
+        Returns {node_id: depth} in visit order: starts first, then nearest nodes. Stops expanding
+        at max_depth hops and stops entirely once max_nodes nodes are collected. Starts are
+        always included.
+        """
         visited: dict[UUID, int] = {}
         q = deque()
         for start in starts:
@@ -63,8 +71,15 @@ class GraphTraversal:
     def bfs(
         self, start: UUID, relation_type: str | None = None, node_label: str | None = None, max_depth: int | None = None
     ) -> list[tuple[UUID, int]]:
+        """Nodes reachable from start along outgoing edges, as (node_id, depth) in visit order.
+
+        relation_type limits which edges are followed; node_label only filters the result, so
+        nodes of other labels are still walked through. max_depth caps the hops from start.
+
+        Raises NodeNotFoundError if start doesn't exist.
+        """
         if start not in self.index.store._nodes:
-            return []
+            raise NodeNotFoundError(node_id=start)
 
         traversed_path: list[tuple[UUID, int]] = []
 
@@ -79,9 +94,18 @@ class GraphTraversal:
         return traversed_path
 
     # dijkstra if weight, fall back to bfs otherwise
-    def shortest_path(self, start, end, weight_key=None, relation_type=None):
-        if start not in self.index.store._nodes or end not in self.index.store._nodes:
-            return []
+    def shortest_path(self, start: UUID, end: UUID, weight_key=None, relation_type: str | None = None) -> list:
+        """Path from start to end as a list of node ids, or [] if end can't be reached. Follows
+        outgoing edges, optionally only along relation_type.
+
+        With weight_key, uses Dijkstra on that edge prop (a missing weight counts as 1).
+        Without it, finds the fewest hops.
+
+        Raises NodeNotFoundError naming a missing start or end. With weight_key, raises
+        NegativeWeightError for a negative weight and InvalidWeightError for a weight that isn't
+        a number (bools included). Weights are only checked on edges the search reaches.
+        """
+        self.index.store._require_endpoints(src_id=start, dst_id=end)
 
         if start == end:
             return [start]
@@ -90,7 +114,8 @@ class GraphTraversal:
             return self._bfs_shortest_path(start, end, relation_type)
         return self._dijkstra_shortest_path(start, end, weight_key, relation_type)
 
-    def _bfs_shortest_path(self, start, end, relation_type=None):
+    def _bfs_shortest_path(self, start: UUID, end: UUID, relation_type: str | None = None) -> list:
+        """Fewest-hops path from start to end along outgoing edges, or []."""
         parent = {start: None}
         q = deque([start])
 
@@ -110,7 +135,12 @@ class GraphTraversal:
 
         return []
 
-    def _dijkstra_shortest_path(self, start, end, weight_key, relation_type=None):
+    def _dijkstra_shortest_path(self, start: UUID, end: UUID, weight_key, relation_type: str | None = None) -> list:
+        """Lowest total weight path from start to end along outgoing edges, or [].
+        Parallel relations between two nodes are separate candidates.
+
+        Raises InvalidWeightError or NegativeWeightError on the first bad weight it relaxes.
+        """
         parent = {start: None}
         dist = {start: 0}
         heap = [(0, start)]
@@ -141,6 +171,10 @@ class GraphTraversal:
 
             for neighbor, edge in edge_candidates:
                 weight = edge.props.get(weight_key, 1)
+                if isinstance(weight, bool) or not isinstance(weight, (int, float)):
+                    raise InvalidWeightError(
+                        src_id=current_node, relation_type=edge.relation_type, dst_id=neighbor, weight=weight
+                    )
                 if weight < 0:
                     raise NegativeWeightError(src_id=current_node, dst_id=neighbor, weight=weight)
 
@@ -160,6 +194,14 @@ class GraphTraversal:
         max_nodes: int | None = None,
         relation_type: str | None = None,
     ) -> SubGraph:
+        """Nodes within depth hops of seeds, plus the edges between them.
+
+        The walk is breadth-first in direction ("out", "in" or "both"), so max_nodes keeps the
+        nearest nodes; seeds are always kept. With relation_type, only that relation is walked
+        and returned.
+
+        Raises ValueError for bad arguments and NodeNotFoundError for an unknown seed.
+        """
         if depth < 0:
             raise ValueError(f"Depth cannot be less than 0, passed ({depth})")
 
@@ -192,6 +234,7 @@ class GraphTraversal:
 
     @staticmethod
     def _reconstruct_path(parent, end):
+        """Follow parent links back from end and return the path start-first."""
         path = []
         node = end
         while node is not None:

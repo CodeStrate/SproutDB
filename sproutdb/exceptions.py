@@ -6,6 +6,35 @@ from uuid import UUID
 # Type-hint-only import: graph imports this module, so a runtime import here would be circular.
 if TYPE_CHECKING:
     from sproutdb.graph.schemas import EdgeKey, Node
+    from sproutdb.utils import PropPath
+
+
+def _clip_preview(items: list[str], limit: int = 2):
+    preview = ", ".join(items[:limit])
+    remaining = len(items) - limit
+    suffix = f", and {remaining} more" if remaining > 0 else ""
+    return preview + suffix
+
+
+class SproutDBWarning(UserWarning):
+    """Base Class for SproutDB Warnings. Filter them through `warnings`."""
+
+    ...
+
+
+class PinsRemainingWarning(SproutDBWarning):
+    def __init__(self, path: PropPath, pinned_below: list[PropPath]):
+        self.path = path
+        self.pinned_below = pinned_below
+        preview = _clip_preview([repr(p) for p in self.pinned_below])
+        message = f"Unpinned path {path!r} but still pinned below it: {preview}; merges can't replace {path!r} until those paths are unpinned too."
+        super().__init__(message)
+
+
+class AlreadyPinnedWarning(SproutDBWarning):
+    def __init__(self, path: PropPath):
+        self.path = path
+        super().__init__(f"Prop path {path!r} is already pinned; nothing changed.")
 
 
 class SproutDBError(Exception):
@@ -22,6 +51,14 @@ class NodeNotFoundError(SproutDBError, KeyError):
         super().__init__(f"No node found with {identifier}")
 
 
+class LabelMismatchError(SproutDBError, ValueError):
+    def __init__(self, node_id: UUID, expected_label: str, found_label: str):
+        self.node_id = node_id
+        self.expected_label = expected_label
+        self.found_label = found_label
+        super().__init__(f"Node {node_id} has label {found_label!r}, expected label from record: {expected_label!r}")
+
+
 class EdgeNotFoundError(SproutDBError, KeyError):
     def __init__(self, src_id: UUID | None, relation_type: str | None, dst_id: UUID | None):
         self.src_id = src_id
@@ -35,12 +72,9 @@ class AmbiguousNodeNameError(SproutDBError):
         self.name = name
         self.matches = matches
         # create a small preview so performance doesn't slog on large Node numbers
-        preview = ", ".join(str(n.id) for n in matches[:2])
-        remaining = len(matches) - 2
-        # no suffix if only 2 matches
-        suffix = f", and {remaining} more" if remaining > 0 else ""
+        preview = _clip_preview([str(n.id) for n in matches], limit=2)
         # !r includes quotes via repr(), so "'Alice'" instead of just "Alice"
-        super().__init__(f"{len(matches)} nodes named {name!r}: {preview}{suffix}")
+        super().__init__(f"{len(matches)} nodes named {name!r}: {preview}")
 
 
 class DuplicateNodeError(SproutDBError, ValueError):
@@ -67,6 +101,17 @@ class NegativeWeightError(SproutDBError, ValueError):
         )
 
 
+class InvalidWeightError(SproutDBError, ValueError):
+    def __init__(self, src_id: UUID, relation_type: str, dst_id: UUID, weight):
+        self.src_id = src_id
+        self.relation_type = relation_type
+        self.dst_id = dst_id
+        self.weight = weight
+        super().__init__(
+            f"Edge ({src_id} -> {relation_type} -> {dst_id}) has weight {weight!r} ({type(weight).__name__}); weights must be numerical"
+        )
+
+
 class IndexOutOfSyncError(SproutDBError, RuntimeError):
     def __init__(self, key: EdgeKey):
         self.key = key
@@ -84,3 +129,30 @@ class StorageNotEmptyError(SproutDBError, RuntimeError):
     def __init__(self, count: int | None = None):
         self.count = count
         super().__init__(f"Snapshot cannot be restored. Storage is not empty: {count} Nodes in storage.")
+
+
+class PropPinnedError(SproutDBError, ValueError):
+    def __init__(self, path: PropPath, pinned_below: list[PropPath]):
+        self.path = path
+        self.pinned_below = pinned_below or []
+        preview = _clip_preview([repr(p) for p in self.pinned_below])
+        message = f"Can't replace {path!r}: Pinned below it: {preview}; unpin these first."
+        super().__init__(message)
+
+
+class PropNotPinnedError(SproutDBError, KeyError):
+    def __init__(self, path: PropPath, pinned_below: list[PropPath] | None = None):
+        self.path = path
+        self.pinned_below = pinned_below or []
+        # same idea as AmbiguousNode
+        message = f"Prop path {path!r} is not pinned."
+        if self.pinned_below:
+            preview = _clip_preview([repr(p) for p in self.pinned_below])
+            message = f"Prop path {path!r} is not pinned; pinned below it: {preview}"
+        super().__init__(message)
+
+
+class PropNotFoundError(SproutDBError, KeyError):
+    def __init__(self, path: PropPath):
+        self.path = path
+        super().__init__(f"Prop path {path!r} doesn't exist, so it can't be pinned.")

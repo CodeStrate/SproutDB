@@ -3,10 +3,9 @@ from collections import Counter
 from copy import deepcopy
 from typing import Any
 
-## Prop Merge Policy Utility - Merging by majority vote
+from sproutdb.exceptions import PropNotFoundError, PropNotPinnedError
 
-PropPath = tuple[str, ...]  # ellipsis here just makes it a tuple of strings of any length
-VoteCounts = dict[PropPath, Counter]
+from .merge_types import PropPath, VoteCounts
 
 
 def as_prop_path(path: str | PropPath) -> PropPath:
@@ -18,16 +17,47 @@ def as_prop_path(path: str | PropPath) -> PropPath:
     return path
 
 
+def pinned_below(pins: set[PropPath], path: PropPath) -> list[PropPath]:
+    pb = []
+    for p in pins:
+        if len(p) > len(path) and p[: len(path)] == path:
+            pb.append(p)
+    return sorted(pb)
+
+
 # count a vote
 def _count_vote(counts: VoteCounts, path: PropPath, value: Any) -> None:
+    """Record one vote for value at path, keyed by its JSON so equal values count together."""
     val_key = json.dumps(value, sort_keys=True)
     counts.setdefault(path, Counter())[val_key] += 1
+
+
+def _pick_vote_winner(counter: Counter, current_value: Any) -> Any:
+    """Majority value from the counter, ties or an empty Counter keep current_value. Never makes changes to the counter itself."""
+    # get key from current_value for counter
+    current_key = json.dumps(current_value, sort_keys=True)
+    current_votes = max(counter.get(current_key, 0), 1)  # at least 1 if key isn't there or is 0 for any reason.
+
+    if current_votes >= max(counter.values(), default=0):
+        return current_value
+
+    winner_key = max(counter, key=counter.get)
+    return json.loads(winner_key)
+
+
+## Prop Merge Policy Utility - Merging by majority vote
 
 
 def merge_props(
     existing_props: dict, incoming_props: dict, counts: VoteCounts, pinned_props: set[PropPath], _prefix: PropPath = ()
 ) -> dict:
+    """Merge incoming_props into a copy of existing_props and return it.
 
+    Lists gain new items in order, dicts merge key by key, and other values go to a majority
+    vote recorded in counts (ties keep the current value). Pinned paths never change, though
+    scalar votes for them are still counted, and a parent can't be replaced while a path
+    inside it is pinned. Only counts is mutated.
+    """
     # 1. copy existing_props
     current_props = dict(existing_props)
 
@@ -83,17 +113,30 @@ def merge_props(
 
             _count_vote(counts, path, new_value)
 
-            # pick winner : one with the higher counts.
-            if counter[current_key] != max(counter.values()):
-                winner_key = max(counter, key=counter.get)
-                current_props[key] = json.loads(winner_key)
+            # pick winner.
+            current_props[key] = _pick_vote_winner(counter, current_props[key])
 
     return current_props
 
 
-def set_prop_at(props: dict, path: PropPath, value: Any) -> dict:
+def get_prop_at(props: dict, path: PropPath) -> Any:
     if len(path) == 0:
-        raise ValueError(f"Props path is empty. Cannot set prop: {value}") from None
+        raise ValueError("Props path is empty. Cannot get prop.")
+    current = props
+    for key in path:
+        current = current[key]
+
+    return current
+
+
+def set_prop_at(props: dict, path: PropPath, value: Any) -> dict:
+    """Return a copy of props with value set at path, copying each level on the way down and
+    creating missing dicts. props itself isn't modified.
+
+    Raises ValueError for an empty path and TypeError if a level on the path isn't a dict.
+    """
+    if len(path) == 0:
+        raise ValueError(f"Props path is empty. Cannot set prop: {value}")
 
     result_props = dict(props)
     current = result_props
@@ -101,7 +144,7 @@ def set_prop_at(props: dict, path: PropPath, value: Any) -> dict:
     for key in path[:-1]:
         child = current.get(key, {})
         if not isinstance(child, dict):
-            raise TypeError(f"Path contains non-dict levels: {child} : {type(child)}") from None
+            raise TypeError(f"Path contains non-dict levels: {child} : {type(child)}")
         child = dict(child)  # copy level
         current[key] = child  # assign
         current = child  # go down the level
@@ -109,3 +152,36 @@ def set_prop_at(props: dict, path: PropPath, value: Any) -> dict:
     # assign value at the last level
     current[path[-1]] = deepcopy(value)
     return result_props
+
+
+def prepare_pin(props: dict, pins: set[PropPath], path: PropPath) -> bool:
+    """Check that path can be pinned and return whether it already is.
+
+    Raises PropNotFoundError if path doesn't exist in props, including when a level on the
+    way down isn't a dict. Mutates nothing.
+    """
+    try:
+        get_prop_at(props, path)
+    except (KeyError, TypeError):
+        # TypeError: a level on the path is a list, str or number, so the next key can't exist
+        raise PropNotFoundError(path) from None
+    return path in pins
+
+
+def prepare_unpin(
+    props: dict, pins: set[PropPath], counts: VoteCounts, path: PropPath, revote: bool = False
+) -> tuple[dict | None, list[PropPath]]:
+    below = pinned_below(pins, path)
+
+    if path not in pins:
+        raise PropNotPinnedError(path, below)
+    new_props = None
+    if revote:
+        counter = counts.get(path)
+        if counter:
+            current = get_prop_at(props, path)
+            winner = _pick_vote_winner(counter, current)
+            if winner != current:
+                new_props = set_prop_at(props, path, winner)  # value gets revoted
+
+    return new_props, below
