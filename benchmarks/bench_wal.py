@@ -46,12 +46,12 @@ class WalDB(SproutDB):
         self._mode = mode
 
     def _run(self, operation: Operation):
-        prepared = operation.check(self.index)
+        prepared = operation.check(self._index)
         self._seq += 1
         self._log.write(b'{"seq":%d,"op":%s}\n' % (self._seq, operation.model_dump_json().encode()))
         if self._mode == "full" or (self._mode == "normal" and self._seq % FSYNC_EVERY == 0):
             os.fsync(self._log.fileno())
-        return operation.apply(self.index, prepared)
+        return operation.apply(self._index, prepared)
 
     def close(self):
         self._log.flush()
@@ -141,9 +141,9 @@ def main():
 
     times = [replay(path)[0] for _ in range(REPEATS)]
     _, replayed = replay(path)
-    same = storage_state(replayed.store) == storage_state(original.store) and index_state(
-        replayed.index
-    ) == index_state(original.index)
+    same = storage_state(replayed._store) == storage_state(original._store) and index_state(
+        replayed._index
+    ) == index_state(original._index)
     r = statistics.median(times)
     print(f"\nreplay {r / len(lines) * 1e6:.1f} us/record -> 50k records: {r / len(lines) * 50_000:.2f} s")
     print(f"replay into a fresh namespace rebuilds identical storage and indexes: {same}")

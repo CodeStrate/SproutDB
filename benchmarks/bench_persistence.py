@@ -75,7 +75,7 @@ timed("fsync EVERY record (survives power loss) [2k sample]", lambda: append(2_0
 
 print("\n== 4. Snapshot load paths (nodes + edges from JSON)")
 node_json = [n.model_dump_json() for n in nodes]
-edge_objs = [e for by_dst in db.store._succ.values() for by_rel in by_dst.values() for e in by_rel.values()]
+edge_objs = [e for by_dst in db._store._succ.values() for by_rel in by_dst.values() for e in by_rel.values()]
 edge_json = [e.model_dump_json() for e in edge_objs]
 counts_json = [json.dumps({"type": {'"Org"': 1}}) for _ in nodes]
 NE = len(node_json) + len(edge_json)
