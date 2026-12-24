@@ -11,7 +11,6 @@ from sproutdb.exceptions import (
     NodeNotFoundError,
     PinsRemainingWarning,
     SnapshotError,
-    SproutDBWarning,
 )
 from sproutdb.graph import Edge, GraphIndex, GraphStorage, Node, StrictJson, SubGraph, edge_id
 from sproutdb.persistence import EdgeRecord, NodeRecord, Snapshot, read_snapshot, write_snapshot
@@ -105,6 +104,7 @@ class SproutDB:
             self.checkpoint()
 
     def __enter__(self):
+        """Use as `with SproutDB(path) as db:`; see __exit__ for when it saves."""
         return self
 
     def __exit__(self, exc_type, exc, tb):
@@ -114,6 +114,10 @@ class SproutDB:
 
     # run mutations helper
     def _run(self, operation: Operation):
+        """Run one write: op.check (may raise, changes nothing), then op.apply (must not raise).
+
+        The WAL record will be written between the two, so a failed check is never logged.
+        """
         prepared_op = operation.check(self._index)
         # TODO: WAL append (seq, op) here.
         # No failed checks are logged; neither apply must raise once the WAL record is written
@@ -121,31 +125,60 @@ class SproutDB:
 
     # -- node operations --
     def add_node(self, name: str, label: str, props: dict | None = None) -> Node:
+        """Create a node with a new random id and return a copy of it.
+
+        Always creates a new node, even if one with the same name exists; use merge_node to reuse
+        an existing one. Raises ValidationError for a blank name or props that aren't JSON.
+        """
         node = Node(name=name, label=label, props=props or {})
         return copy_obj(self._run(AddNode(node=node)))
 
     def get_node(self, node_id: UUID) -> Node:
+        """Return a copy of the node, or raise NodeNotFoundError."""
         return copy_obj(self._store._find_node(node_id))
 
     def list_nodes(self) -> list[Node]:
+        """Copies of every node. Each call copies the whole graph's nodes, so prefer narrower reads on
+        large graphs.
+        """
         return [copy_obj(node) for node in self._store._nodes.values()]
 
     def has_node(self, node_id: UUID) -> bool:
+        """Whether a node with this id exists."""
         return node_id in self._store._nodes
 
     def find_node(self, node_name: str) -> Node:
+        """Return a copy of the one node whose name matches, ignoring case and extra spaces.
+
+        Raises NodeNotFoundError if none match and AmbiguousNodeNameError (with .matches) if
+        several do, of any label.
+        """
         return copy_obj(self._queries.find_node(node_name))
 
     def find_nodes(self, node_name: str) -> list[Node]:
+        """Copies of every node whose name matches, ignoring case and extra spaces, of any label.
+        Never raises; returns [] when nothing matches.
+        """
         return [copy_obj(n) for n in self._queries.find_nodes(node_name)]
 
     def get_nodes_by_label(self, label: str) -> list[Node]:
+        """Copies of every node with exactly this label ([] if none)."""
         return [copy_obj(n) for n in self._queries.get_nodes_by_label(label)]
 
     def get_node_label(self, node_id: UUID) -> str:
+        """Label of the node, or NodeNotFoundError."""
         return self._queries.get_node_label(node_id)
 
     def merge_node(self, name: str, label: str, props: dict | None = None) -> Node:
+        """Find the node with this name and label and merge props into it, or create it.
+
+        Names match ignoring case and extra spaces; labels must match exactly, so the same name
+        under two labels stays two nodes. The first spelling seen stays the display name. Props merge
+        by type: lists gain new items, dicts merge by key, other values go to a majority vote (ties
+        keep the current value), and pinned paths never change. Returns a copy of the stored node.
+
+        Raises AmbiguousNodeNameError, creating nothing, if several nodes with this label match.
+        """
         candidates = list(filter(lambda n: n.label == label, self._queries.find_nodes(name)))
         if len(candidates) > 1:
             raise AmbiguousNodeNameError(name, [copy_obj(c) for c in candidates])
@@ -153,15 +186,34 @@ class SproutDB:
         return copy_obj(self._run(MergeNode(node=Node(id=node_id, name=name, label=label, props=props or {}))))
 
     def update_node_props(self, node_id: UUID, props: dict) -> Node:
+        """Merge props into the node by the same rules as merge_node and return a copy of it.
+
+        Raises NodeNotFoundError, or ValidationError for props that aren't JSON.
+        """
         self._run(UpdateProps(target=NodeReference(node_id=node_id), props=props))
         return self.get_node(node_id)
 
     def set_node_prop(self, node_id: UUID, path: str | PropPath, value: StrictJson, pin: bool = True) -> Node:
+        """Replace the value at path (a key, or a tuple for a nested key) and return a copy of the node.
+
+        With pin=True (the default) the path is pinned, so later merges can't change it. With
+        pin=False the value can be outvoted by later merges. pin=False doesn't remove an
+        existing pin; use unpin_node_prop for that.
+
+        Raises PropPinnedError if a path inside the one being replaced is pinned, TypeError if a
+        level on the path isn't a dict, and NodeNotFoundError if the node doesn't exist.
+        """
         prop_path = as_prop_path(path)
         self._run(SetProp(target=NodeReference(node_id=node_id), path=prop_path, value=value, pin=pin))
         return self.get_node(node_id)
 
     def pin_node_prop(self, node_id: UUID, path: str | PropPath) -> Node:
+        """Pin the current value at path so later merges can't change it, and return a copy of the node.
+
+        Votes are still counted while pinned. Lists and dicts can be pinned too, which stops them
+        growing (a pinned chunk_ids stops recording new sources). Warns with AlreadyPinnedWarning if
+        the path is already pinned. Raises PropNotFoundError if the path doesn't exist.
+        """
         prop_path = as_prop_path(path)
         already_pinned = self._run(PinProp(target=NodeReference(node_id=node_id), path=prop_path))
         if already_pinned:
@@ -169,61 +221,95 @@ class SproutDB:
         return self.get_node(node_id)
 
     def unpin_node_prop(self, node_id: UUID, path: str | PropPath, revote: bool = False) -> Node:
+        """Remove the pin on exactly this path and return a copy of the node.
+
+        The value stays as it is and is re-voted on the next merge, using every vote counted while it
+        was pinned; pass revote=True to apply the majority now instead. Warns with
+        PinsRemainingWarning if paths inside it are still pinned. Raises PropNotPinnedError if the
+        path isn't pinned (the error lists pinned paths below it, if any).
+        """
         prop_path = as_prop_path(path)
         below = self._run(UnpinProp(target=NodeReference(node_id=node_id), path=prop_path, revote=revote))
         if below:
-            warnings.warn(PinsRemainingWarning(prop_path, below), SproutDBWarning, stacklevel=2)
+            warnings.warn(PinsRemainingWarning(prop_path, below), stacklevel=2)
         return self.get_node(node_id)
 
     def remove_node(self, node_id: UUID) -> None:
+        """Delete the node and every edge touching it, in both directions. Raises NodeNotFoundError."""
         self._run(RemoveNode(target=NodeReference(node_id=node_id)))
 
     # -- edge operations --
     def add_edge(self, src_id: UUID, dst_id: UUID, relation_type: str, props: dict | None = None) -> Edge:
+        """Add an edge, or merge props into the existing (src, relation, dst) edge, and return a copy.
+
+        Two nodes can share several relation types. The edge id is derived from the database
+        namespace and the triple, so it stays the same across saves. Raises NodeNotFoundError naming
+        a missing endpoint.
+        """
         e_id = edge_id(self._namespace, src_id, relation_type, dst_id)
         edge = Edge(id=e_id, src_id=src_id, dst_id=dst_id, relation_type=relation_type, props=props or {})
         return copy_obj(self._run(AddEdge(edge=edge)))
 
     def get_edge(self, src_id: UUID, relation_type: str, dst_id: UUID) -> Edge:
+        """Return a copy of the edge. Raises NodeNotFoundError naming a missing endpoint, then
+        EdgeNotFoundError if the nodes exist but the edge doesn't.
+        """
         self._store._require_endpoints(src_id, dst_id)
         return copy_obj(self._store._find_edge((src_id, relation_type, dst_id)))
 
     def list_edges(self) -> list[Edge]:
+        """Copies of every edge. Each call copies all edges, so prefer narrower reads on large graphs."""
         return [copy_obj(edge) for _, edge in self._store._iter_edges()]
 
     def get_neighbors(self, node_id: UUID) -> dict[UUID, dict[str, Edge]]:
+        """Outgoing edges of the node as {dst_id: {relation_type: edge}}, all copies.
+        An unknown node gives {}.
+        """
         return {
             other: {rel: copy_obj(e) for rel, e in by_rel.items()}
             for other, by_rel in self._index.get_neighbors(node_id).items()
         }
 
     def get_neighbors_by_relation_type(self, node_id: UUID, relation_type: str) -> list[UUID]:
+        """Ids of nodes this node points to through relation_type ([] if none)."""
         return list(self._index.get_neighbors_by_relation_type(node_id, relation_type))
 
     def get_neighbor_edges_by_relation_type(self, node_id: UUID, relation_type: str) -> dict[UUID, Edge]:
+        """Outgoing edges of relation_type as {dst_id: edge}, all copies."""
         return {
             dst: copy_obj(edge)
             for dst, edge in self._index.get_neighbor_edges_by_relation_type(node_id, relation_type).items()
         }
 
     def get_predecessors(self, node_id: UUID) -> dict[UUID, dict[str, Edge]]:
+        """Incoming edges of the node as {src_id: {relation_type: edge}}, all copies.
+        An unknown node gives {}.
+        """
         return {
             other: {rel: copy_obj(e) for rel, e in by_rel.items()}
             for other, by_rel in self._index.get_predecessors(node_id).items()
         }
 
     def get_predecessors_by_relation_type(self, node_id: UUID, relation_type: str) -> list[UUID]:
+        """Ids of nodes pointing at this node through relation_type ([] if none)."""
         return list(self._index.get_predecessors_by_relation_type(node_id, relation_type))
 
     def get_edges_by_relation_type(self, relation_type: str) -> list[Edge]:
+        """Copies of every edge with this relation type ([] if none)."""
         return [copy_obj(e) for e in self._queries.get_edges_by_relation_type(relation_type)]
 
     def update_edge_props(self, src_id: UUID, relation_type: str, dst_id: UUID, props: dict) -> Edge:
+        """Merge props into the edge by the same rules as merge_node and return a copy of it.
+
+        Raises NodeNotFoundError naming a missing endpoint, EdgeNotFoundError, or ValidationError
+        for props that aren't JSON.
+        """
         target = EdgeReference(src_id=src_id, relation_type=relation_type, dst_id=dst_id)
         self._run(UpdateProps(target=target, props=props))
         return self.get_edge(src_id, relation_type, dst_id)
 
     def pin_edge_prop(self, src_id: UUID, relation_type: str, dst_id: UUID, path: str | PropPath) -> Edge:
+        """Pin the current value at path on the edge; same rules as pin_node_prop."""
         prop_path = as_prop_path(path)
         target = EdgeReference(src_id=src_id, relation_type=relation_type, dst_id=dst_id)
         already_pinned = self._run(PinProp(target=target, path=prop_path))
@@ -234,6 +320,7 @@ class SproutDB:
     def unpin_edge_prop(
         self, src_id: UUID, relation_type: str, dst_id: UUID, path: str | PropPath, revote: bool = False
     ) -> Edge:
+        """Remove the pin on exactly this path on the edge; same rules as unpin_node_prop."""
         prop_path = as_prop_path(path)
         below = self._run(
             UnpinProp(
@@ -243,29 +330,54 @@ class SproutDB:
             )
         )
         if below:
-            warnings.warn(PinsRemainingWarning(prop_path, below), SproutDBWarning, stacklevel=2)
+            warnings.warn(PinsRemainingWarning(prop_path, below), stacklevel=2)
         return self.get_edge(src_id, relation_type, dst_id)
 
     def set_edge_prop(
         self, src_id: UUID, relation_type: str, dst_id: UUID, path: str | PropPath, value: StrictJson, pin: bool = True
     ) -> Edge:
+        """Replace the value at path on an edge and return a copy of the edge.
+
+        Same rules as set_node_prop: pin=True pins the path, pin=False leaves it open to later
+        merges and doesn't remove an existing pin (use unpin_edge_prop for that).
+
+        Raises PropPinnedError if a path inside the one being replaced is pinned, TypeError if a
+        level on the path isn't a dict, NodeNotFoundError naming a missing endpoint, and
+        EdgeNotFoundError if the edge doesn't exist.
+        """
         prop_path = as_prop_path(path)
         target = EdgeReference(src_id=src_id, relation_type=relation_type, dst_id=dst_id)
         self._run(SetProp(target=target, path=prop_path, value=value, pin=pin))
         return self.get_edge(src_id, relation_type, dst_id)
 
     def remove_edge(self, src_id: UUID, relation_type: str, dst_id: UUID) -> None:
+        """Delete one edge; its endpoints stay. Raises NodeNotFoundError naming a missing endpoint,
+        then EdgeNotFoundError.
+        """
         self._run(RemoveEdge(target=EdgeReference(src_id=src_id, relation_type=relation_type, dst_id=dst_id)))
 
     # -- traversal --
     def bfs(
         self, start: UUID, relation_type: str | None = None, node_label: str | None = None, max_depth: int | None = None
     ) -> list[tuple[UUID, int]]:
+        """Nodes reachable from start along outgoing edges, as (node_id, depth) in visit order.
+
+        relation_type limits which edges are followed. node_label filters the result only: nodes of
+        other labels are still walked through. max_depth limits the number of hops. Raises
+        NodeNotFoundError if start doesn't exist.
+        """
         return self._traversal.bfs(start, relation_type, node_label, max_depth)
 
     def shortest_path(
         self, start: UUID, end: UUID, weight_key: str | None = None, relation_type: str | None = None
     ) -> list[UUID]:
+        """Node ids from start to end along outgoing edges, or [] if there's no path.
+
+        Without weight_key: the fewest hops. With weight_key: Dijkstra on that edge prop, where a
+        missing weight counts as 1. Raises NodeNotFoundError naming a missing start or end,
+        NegativeWeightError for a negative weight, and InvalidWeightError for a weight that isn't a
+        number (only for edges the search reaches).
+        """
         return self._traversal.shortest_path(start, end, weight_key, relation_type)
 
     def subgraph(
@@ -276,6 +388,13 @@ class SproutDB:
         max_nodes: int | None = None,
         relation_type: str | None = None,
     ) -> SubGraph:
+        """The neighborhood of the seeds: nodes within depth hops plus every edge between them, as a copy.
+
+        direction is "out", "in" or "both". The walk is breadth-first, so max_nodes keeps the nearest
+        nodes; seeds are always kept. relation_type walks and returns only that relation. Use
+        .to_triples() for prompt text and .chunk_ids() for the source chunks. Raises ValueError for
+        bad arguments and NodeNotFoundError for an unknown seed.
+        """
         return copy_obj(
             self._traversal.subgraph(
                 seeds=seeds, depth=depth, direction=direction, max_nodes=max_nodes, relation_type=relation_type
