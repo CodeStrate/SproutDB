@@ -113,7 +113,7 @@ class TestAddNodeRecord:
         before = state(db)
         op = AddNode(node=Node(id=node.id, name="Other", label="Org"))
         with pytest.raises(DuplicateNodeError):
-            op.check(db._index)
+            op.check(db._store, db._index)
         with pytest.raises(DuplicateNodeError):
             db._run(op)
         assert state(db) == before
@@ -160,7 +160,7 @@ class TestAddEdgeRecord:
         before = state(db)
         op = AddEdge(edge=Edge(src_id=src, dst_id=dst, relation_type="r"))
         with pytest.raises(NodeNotFoundError) as exc:
-            op.check(db._index)
+            op.check(db._store, db._index)
         assert exc.value.node_id == ghost
         with pytest.raises(NodeNotFoundError):
             db.add_edge(src, dst, "r")
@@ -213,7 +213,7 @@ class TestMergeNodeRecord:
         before = state(db)
         op = MergeNode(node=Node(id=stored.id, name="Mercury", label="Element", props={"moons": 1}))
         with pytest.raises(LabelMismatchError) as exc:
-            op.check(db._index)
+            op.check(db._store, db._index)
         with pytest.raises(LabelMismatchError):
             db._run(op)
         assert state(db) == before
@@ -229,7 +229,7 @@ class TestMergeNodeRecord:
         stored = db.merge_node("Mercury", "Planet")
         op = MergeNode(node=Node(id=stored.id, name="Mercury", label="Element"))
         with pytest.raises(LabelMismatchError) as exc:
-            op.check(db._index)
+            op.check(db._store, db._index)
         assert isinstance(exc.value, SproutDBError) and isinstance(exc.value, ValueError)
         assert not isinstance(exc.value, (KeyError, NodeNotFoundError))
 
@@ -244,8 +244,8 @@ class TestMergeNodeRecord:
         db = SproutDB()
         first = db.merge_node("Acme", "Org", {"founded": 2015})
         before = state(db)
-        MergeNode(node=Node(id=first.id, name="Acme", label="Org", props={"founded": 2016})).check(db._index)
-        MergeNode(node=Node(name="New", label="Org")).check(db._index)
+        MergeNode(node=Node(id=first.id, name="Acme", label="Org", props={"founded": 2016})).check(db._store, db._index)
+        MergeNode(node=Node(name="New", label="Org")).check(db._store, db._index)
         assert state(db) == before
 
 
@@ -264,7 +264,7 @@ class TestRemoveRecords:
         ghost = uuid4()
         op = RemoveNode(target=NodeReference(node_id=ghost))
         with pytest.raises(NodeNotFoundError) as exc:
-            op.check(db._index)
+            op.check(db._store, db._index)
         assert exc.value.node_id == ghost
         with pytest.raises(NodeNotFoundError):
             db.remove_node(ghost)
@@ -278,7 +278,7 @@ class TestRemoveRecords:
         before = state(db)
         op = RemoveEdge(target=EdgeReference(src_id=src, relation_type="r", dst_id=dst))
         with pytest.raises(NodeNotFoundError) as exc:
-            op.check(db._index)
+            op.check(db._store, db._index)
         assert exc.value.node_id == ghost
         assert state(db) == before
 
@@ -286,9 +286,11 @@ class TestRemoveRecords:
         db, a, b, _ = trio
         before = state(db)
         with pytest.raises(EdgeNotFoundError):
-            RemoveEdge(target=EdgeReference(src_id=a.id, relation_type="nope", dst_id=b.id)).check(db._index)
+            RemoveEdge(target=EdgeReference(src_id=a.id, relation_type="nope", dst_id=b.id)).check(db._store, db._index)
         with pytest.raises(EdgeNotFoundError):
-            RemoveEdge(target=EdgeReference(src_id=b.id, relation_type="r", dst_id=a.id)).check(db._index)  # reversed
+            RemoveEdge(target=EdgeReference(src_id=b.id, relation_type="r", dst_id=a.id)).check(
+                db._store, db._index
+            )  # reversed
         assert state(db) == before
 
     def test_one_record_removes_the_whole_cascade(self, trio):
@@ -307,6 +309,83 @@ class TestRemoveRecords:
 
     def test_edge_reference_key(self):
         assert EDGE.key() == (EDGE.src_id, EDGE.relation_type, EDGE.dst_id)
+
+
+class TestCheckReadsApplyWrites:
+    """check computes everything and changes nothing; apply only writes what check prepared.
+    Storage and the index hold no rules of their own, so these pin the rules down here."""
+
+    @pytest.fixture
+    def pair(self):
+        db = SproutDB()
+        a, b = db.add_node("A", "P"), db.add_node("B", "P")
+        return db, a, b
+
+    def edge_op(self, db, a, b, props):
+        edge = Edge(
+            id=edge_id(db._namespace, a.id, "r", b.id), src_id=a.id, dst_id=b.id, relation_type="r", props=props
+        )
+        return AddEdge(edge=edge)
+
+    @pytest.mark.parametrize("exists", [False, True], ids=["new", "existing"])
+    def test_add_edge_check_changes_nothing(self, pair, exists):
+        db, a, b = pair
+        if exists:
+            db.add_edge(a.id, b.id, "r", {"since": 2020})
+        before = state(db)
+        self.edge_op(db, a, b, {"since": 2021}).check(db._store, db._index)
+        assert state(db) == before
+
+    def test_add_node_check_changes_nothing(self):
+        db = SproutDB()
+        before = state(db)
+        AddNode(node=Node(name="A", label="P", props={"x": 1})).check(db._store, db._index)
+        assert state(db) == before
+
+    def test_remove_node_check_changes_nothing(self, pair):
+        db, a, b = pair
+        db.add_edge(a.id, b.id, "r")
+        db.add_edge(a.id, a.id, "self")
+        before = state(db)
+        keys = RemoveNode(target=NodeReference(node_id=a.id)).check(db._store, db._index)
+        assert keys == {(a.id, "r", b.id), (a.id, "self", a.id)}  # a self-loop counted once
+        assert state(db) == before
+
+    @pytest.mark.parametrize("how", ["add_node", "merge_node"])
+    def test_new_node_props_are_seeded_with_one_vote(self, how):
+        db = SproutDB()
+        node = getattr(db, how)("A", "P", {"x": 1})
+        assert db._store._node_counts[node.id] == {("x",): {"1": 1}}
+
+    def test_new_edge_props_are_seeded_with_one_vote(self, pair):
+        """Regression: the phase 2 split once dropped edge seeding, leaving empty counts."""
+        db, a, b = pair
+        db.add_edge(a.id, b.id, "r", {"x": 1})
+        assert db._store._edge_counts[(a.id, "r", b.id)] == {("x",): {"1": 1}}
+
+    def test_re_adding_an_edge_counts_its_props_once(self, pair):
+        """Regression: an AddEdge.check that inserted the edge made apply merge the same props again."""
+        db, a, b = pair
+        db.add_edge(a.id, b.id, "r", {"since": 1999})
+        db.add_edge(a.id, b.id, "r", {"since": 2000})
+        assert db._store._edge_counts[(a.id, "r", b.id)] == {("since",): {"1999": 1, "2000": 1}}
+        assert db.get_edge(a.id, "r", b.id).props["since"] == 1999  # 1-1 tie keeps the current value
+
+    @pytest.mark.parametrize("kind", ["add_node", "merge_node", "add_edge"])
+    def test_the_record_is_not_the_stored_object(self, pair, kind):
+        """apply stores a copy, so the logged record keeps exactly the props it was given."""
+        db, a, b = pair
+        if kind == "add_edge":
+            op = self.edge_op(db, a, b, {"tags": ["x"]})
+        else:
+            cls = AddNode if kind == "add_node" else MergeNode
+            op = cls(node=Node(name="New", label="P", props={"tags": ["x"]}))
+        record_before = op.model_dump()
+
+        stored = db._run(op)
+        assert stored is not (op.edge if kind == "add_edge" else op.node)
+        stored.props["tags"].append("changed")
+        assert op.model_dump() == record_before
 
 
 class TestSetPropRecord:
@@ -329,7 +408,7 @@ class TestSetPropRecord:
             db.set_node_prop(node.id, ("founded", "year"), 1)
         op = SetProp(target=NodeReference(node_id=node.id), path=("founded", "year"), value=1)
         with pytest.raises(TypeError):
-            op.check(db._index)
+            op.check(db._store, db._index)
         assert storage_state(db._store) == before
 
     def test_pinned_children_fail_in_check_before_logging(self):
@@ -338,7 +417,7 @@ class TestSetPropRecord:
         db.set_node_prop(node.id, ("address", "city"), "SF")
         op = SetProp(target=NodeReference(node_id=node.id), path=("address",), value="flat")
         with pytest.raises(PropPinnedError):
-            op.check(db._index)
+            op.check(db._store, db._index)
 
     def test_invalid_value_reaches_no_storage(self):
         db = SproutDB()

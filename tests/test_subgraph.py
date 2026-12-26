@@ -5,21 +5,22 @@ import pytest
 from sproutdb.exceptions import NodeNotFoundError
 from sproutdb.graph import Edge, GraphIndex, GraphStorage, Node
 from sproutdb.traversal import GraphTraversal
+from tests.helpers import add_edge, add_node
 
 
 @pytest.fixture
 def graph():
     """Returns (index, traversal, add_node, add_edge) helpers over a fresh graph."""
     index = GraphIndex(GraphStorage())
-    traversal = GraphTraversal(index)
+    traversal = GraphTraversal(index._store, index)
 
     def node(name, label="Person"):
         n = Node(name=name, label=label)
-        index.add_node(n)
+        add_node(index, n)
         return n
 
     def edge(src, dst, rel="follows"):
-        index.add_edge(Edge(src_id=src.id, dst_id=dst.id, relation_type=rel))
+        add_edge(index, Edge(src_id=src.id, dst_id=dst.id, relation_type=rel))
 
     return index, traversal, node, edge
 
@@ -192,8 +193,8 @@ class TestInducedEdges:
         a, b = node("A"), node("B")
         edge(a, b)
         sg = trav.subgraph([a.id], depth=1)
-        assert sg.nodes[a.id] is index.store._nodes[a.id]
-        assert sg.edges[0] is index.store._succ[a.id][b.id]["follows"]
+        assert sg.nodes[a.id] is index._store._nodes[a.id]
+        assert sg.edges[0] is index._store._succ[a.id][b.id]["follows"]
 
 
 class TestValidation:
