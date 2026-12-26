@@ -48,7 +48,7 @@ class SproutDB:
         self._store = GraphStorage()
         self._index = GraphIndex(self._store)
         self._queries = GraphQueries(self._index, self._store)
-        self._traversal = GraphTraversal(self._index)
+        self._traversal = GraphTraversal(self._store, self._index)
         if path is not None:
             snapshot = read_snapshot(self._path)
             if snapshot is not None:
