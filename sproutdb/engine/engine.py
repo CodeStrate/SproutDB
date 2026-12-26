@@ -118,10 +118,10 @@ class SproutDB:
 
         The WAL record will be written between the two, so a failed check is never logged.
         """
-        prepared_op = operation.check(self._index)
+        prepared_op = operation.check(self._store, self._index)
         # TODO: WAL append (seq, op) here.
         # No failed checks are logged; neither apply must raise once the WAL record is written
-        return operation.apply(self._index, prepared_op)
+        return operation.apply(self._store, self._index, prepared_op)
 
     # -- node operations --
     def add_node(self, name: str, label: str, props: dict | None = None) -> Node:

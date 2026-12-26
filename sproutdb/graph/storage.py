@@ -1,5 +1,5 @@
 from collections import defaultdict
-from typing import Any, Iterable
+from typing import Iterable
 from uuid import UUID
 
 from sproutdb.exceptions import (
@@ -9,9 +9,9 @@ from sproutdb.exceptions import (
     NodeNotFoundError,
     StorageNotEmptyError,
 )
-from sproutdb.utils import PropPath, VoteCounts, merge_props, normalize_name, set_prop_at
+from sproutdb.utils import PropPath, VoteCounts, merge_props, normalize_name
 
-from .schemas import Edge, EdgeKey, Node, props_adapter
+from .schemas import Edge, EdgeKey, Node
 
 
 class GraphStorage:
@@ -172,45 +172,6 @@ class GraphStorage:
             del self._name_idx[normalized_name]
 
         return node_edge_keys
-
-    def _update_node_props(self, node_id: UUID, props: dict) -> None:
-        """Validate props and merge them into the node: lists gain new items, dicts merge by key,
-        other values go to a majority vote. Pinned paths are left alone.
-        """
-        node = self._find_node(node_id)
-
-        props = props_adapter.validate_python(props)
-        node.props = merge_props(node.props, props, self._node_counts[node_id], self._node_pins[node_id])
-
-    def _update_edge_props(self, key: EdgeKey, props: dict) -> None:
-        """Validate props and merge them into the edge, with the same rules as _update_node_props."""
-        # same shape as remove edge
-        edge = self._find_edge(key)
-
-        props = props_adapter.validate_python(props)
-        edge.props = merge_props(edge.props, props, self._edge_counts[key], self._edge_pins[key])
-
-    def _set_node_prop(self, node_id: UUID, path: PropPath, value: Any):
-        """Replace the value at path, validate the result, then pin the path.
-
-        Raises before changing anything if the node is missing, a level isn't a dict, or the
-        result isn't valid JSON props.
-        """
-        node = self._find_node(node_id)
-        new_props = set_prop_at(node.props, path, value)
-        props_adapter.validate_python(new_props)
-        node.props = new_props
-        self._node_pins[node_id].add(path)
-
-    def _set_edge_prop(self, key: EdgeKey, path: PropPath, value: Any):
-        """Replace the value at path on an edge, validate the result, then pin the path.
-        Same failure rules as _set_node_prop.
-        """
-        edge = self._find_edge(key)
-        new_props = set_prop_at(edge.props, path, value)
-        props_adapter.validate_python(new_props)
-        edge.props = new_props
-        self._edge_pins[key].add(path)
 
     def _ids_for_name(self, name: str) -> list[UUID]:
         """Ids of nodes whose normalized name matches, as a copy that's safe to modify."""
