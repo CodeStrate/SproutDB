@@ -14,6 +14,25 @@ class GraphIndex:
         self.node_to_label_index: dict[UUID, str] = {}  # node_id : label
         self.store = store
 
+    def _index_node(self, node: Node) -> None:
+        """Add a node to the label indexes."""
+        self.node_to_label_index[node.id] = node.label
+        self.label_to_node_index[node.label].append(node.id)
+
+    def _unindex_node(self, node_id: UUID) -> None:
+        """Remove a node from the label indexes."""
+        label = self.node_to_label_index.pop(node_id)
+        ids = self.label_to_node_index[label]
+        ids.remove(node_id)
+        if not ids:
+            del self.label_to_node_index[label]
+
+    def _index_edge(self, edge: Edge) -> None:
+        """Add an edge to the relation index if not already there."""
+        if edge.dst_id not in self.relation_index[edge.relation_type][edge.src_id]:
+            self.relation_index[edge.relation_type][edge.src_id].append(edge.dst_id)
+
+
     def _unindex_edge(self, key: EdgeKey) -> None:
         """Remove one edge from relation_index, pruning emptied lists and relation keys.
 
@@ -31,10 +50,8 @@ class GraphIndex:
                 del self.relation_index[relation_type]
 
     def add_node(self, node: Node) -> None:
-        """Add a node to storage, then to both label indexes."""
         self.store._add_node(node)
-        self.node_to_label_index[node.id] = node.label
-        self.label_to_node_index[node.label].append(node.id)
+        self._index_node(node)
 
     def remove_node(self, node_id: UUID) -> None:
         """Remove a node and its edges from storage, then drop them from the relation and label
@@ -43,19 +60,15 @@ class GraphIndex:
         removed_keys = self.store._remove_node(node_id)
         for key in removed_keys:
             self._unindex_edge(key)
-        label = self.node_to_label_index.pop(node_id)
-        ids = self.label_to_node_index[label]
-        ids.remove(node_id)
-        if not ids:
-            del self.label_to_node_index[label]
+
+        self._unindex_node(node_id)
 
     def add_edge(self, edge: Edge) -> Edge:
         """Add an edge to storage (or merge into the existing one), then record it in
         relation_index once. Returns the stored edge.
         """
         new_edge = self.store._add_edge(edge)
-        if edge.dst_id not in self.relation_index[edge.relation_type][edge.src_id]:
-            self.relation_index[edge.relation_type][edge.src_id].append(edge.dst_id)
+        self._index_edge(edge)
         return new_edge
 
     def remove_edge(self, key: EdgeKey) -> None:
