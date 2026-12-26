@@ -8,13 +8,20 @@ from sproutdb.graph import Edge, EdgeKey, GraphIndex, GraphStorage, Node, Props,
 from sproutdb.utils import PropPath, VoteCounts, merge_props, pinned_below, prepare_pin, prepare_unpin, set_prop_at
 
 
+def _seed(props: Props) -> tuple[Props, VoteCounts, set[PropPath]]:
+    counts = {}
+    pins = set()
+    seeded_props = merge_props({}, props, counts, pins)
+    return seeded_props, counts, pins
+
+
 class NodeReference(BaseModel):
     kind: Literal["node"] = "node"
     node_id: UUID
 
-    def find(self, store: GraphStorage) -> tuple[Node, set[PropPath], VoteCounts]:
+    def find(self, store: GraphStorage) -> tuple[Node, VoteCounts, set[PropPath]]:
         node = store._find_node(self.node_id)
-        return node, store._node_pins[self.node_id], store._node_counts[self.node_id]
+        return node, store._node_counts[self.node_id], store._node_pins[self.node_id]
 
 
 class EdgeReference(BaseModel):
@@ -26,20 +33,22 @@ class EdgeReference(BaseModel):
     def key(self) -> EdgeKey:
         return (self.src_id, self.relation_type, self.dst_id)
 
-    def find(self, store: GraphStorage) -> tuple[Edge, set[PropPath], VoteCounts]:
+    def find(self, store: GraphStorage) -> tuple[Edge, VoteCounts, set[PropPath]]:
         key = self.key()
         store._require_endpoints(self.src_id, self.dst_id)
         edge = store._find_edge(key)
-        return edge, store._edge_pins[key], store._edge_counts[key]
+        return edge, store._edge_counts[key], store._edge_pins[key]
 
 
 OperationTarget = Annotated[Union[NodeReference, EdgeReference], Field(discriminator="kind")]
 
 
 class Operation(BaseModel):
+    # check operation: validate and raise if any issues.
     def check(self, store: GraphStorage, index: GraphIndex) -> Any:
         raise NotImplementedError
 
+    # apply operation: do the mutation/write and never raise after check.
     def apply(self, store: GraphStorage, index: GraphIndex, prepared_op: Any) -> Any:
         raise NotImplementedError
 
@@ -51,11 +60,15 @@ class AddNode(Operation):
     def check(self, store, index):
         if self.node.id in store._nodes:
             raise DuplicateNodeError(node_id=self.node.id)
-        return None
+        seeded_props, counts, pins = _seed(self.node.props)
+        node = self.node.model_copy(update={"props": seeded_props})
+        return node, counts, pins
 
     def apply(self, store, index, prepared_op):
-        index.add_node(self.node)
-        return self.node
+        new_node, counts, pins = prepared_op
+        store._insert_node(new_node, counts, pins)
+        index._index_node(new_node)
+        return new_node
 
 
 class MergeNode(Operation):
@@ -63,21 +76,25 @@ class MergeNode(Operation):
     node: Node
 
     def check(self, store, index):
-        if self.node.id in store._nodes:
-            n, pins, counts = NodeReference(node_id=self.node.id).find(store)
+        is_new = self.node.id not in store._nodes
+        if not is_new:
+            n, counts, pins = NodeReference(node_id=self.node.id).find(store)
             if self.node.label != n.label:
                 raise LabelMismatchError(node_id=self.node.id, expected_label=self.node.label, found_label=n.label)
-            return n, pins, counts
+            return is_new, n, counts, pins
         else:
-            return None
+            # we already checked if node is in store, add
+            seeded_props, counts, pins = _seed(self.node.props)
+            node = self.node.model_copy(update={"props": seeded_props})
+            return is_new, node, counts, pins
 
     def apply(self, store, index, prepared_op):
-        if prepared_op is None:
-            index.add_node(self.node)
-            return self.node
-
-        n, pins, counts = prepared_op
-        n.props = merge_props(n.props, self.node.props, counts, pins)
+        is_new, n, counts, pins = prepared_op
+        if is_new:
+            store._insert_node(n, counts, pins)
+            index._index_node(n)
+        else:
+            n.props = merge_props(n.props, self.node.props, counts, pins)
         return n
 
 
@@ -87,10 +104,26 @@ class RemoveNode(Operation):
 
     def check(self, store, index):
         self.target.find(store)
-        return None
+        node_edge_keys = set()
+        node_id = self.target.node_id
+
+        for dst_id, by_rel in store._neighbors(node_id).items():
+            for rel in by_rel:
+                node_edge_keys.add((node_id, rel, dst_id))
+        for src_id, by_rel in store._predecessors(node_id).items():
+            for rel in by_rel:
+                node_edge_keys.add((src_id, rel, node_id))
+        return node_edge_keys
 
     def apply(self, store, index, prepared_op):
-        index.remove_node(self.target.node_id)
+        keys_to_delete = prepared_op
+        for key in keys_to_delete:
+            # we don't find the edge since we collected them from pred and succ, they are guaranteed to exist.
+            store._delete_edge(key)
+            index._unindex_edge(key)
+
+        store._delete_node(self.target.node_id)
+        index._unindex_node(self.target.node_id)
         return None
 
 
@@ -99,11 +132,25 @@ class AddEdge(Operation):
     edge: Edge
 
     def check(self, store, index):
+        key: EdgeKey = (self.edge.src_id, self.edge.relation_type, self.edge.dst_id)
         store._require_endpoints(src_id=self.edge.src_id, dst_id=self.edge.dst_id)
-        return None
+        found = store._get_edge(key)
+        if found is None:
+            seeded_props, counts, pins = _seed(self.edge.props)
+            new_edge = self.edge.model_copy(update={"props": seeded_props})
+            return True, new_edge, counts, pins
+        else:
+            return False, found, store._edge_counts[key], store._edge_pins[key]
 
     def apply(self, store, index, prepared_op):
-        return index.add_edge(self.edge)
+        is_new, edge, counts, pins = prepared_op
+        if is_new:
+            store._insert_edge(edge, counts, pins)
+            index._index_edge(edge)
+        else:
+            edge.props = merge_props(edge.props, self.edge.props, counts, pins)
+
+        return edge
 
 
 class RemoveEdge(Operation):
@@ -116,7 +163,8 @@ class RemoveEdge(Operation):
 
     def apply(self, store, index, prepared_op):
         key = self.target.key()
-        index.remove_edge(key)
+        store._delete_edge(key)
+        index._unindex_edge(key)
         return None
 
 
@@ -131,7 +179,7 @@ class SetProp(PropOperation):
     pin: bool = True
 
     def check(self, store, index):
-        t, pins, _ = self.target.find(store)
+        t, _, pins = self.target.find(store)
         below = pinned_below(pins, self.path)
         if below:
             raise PropPinnedError(self.path, below)
@@ -149,11 +197,11 @@ class UpdateProps(PropOperation):
     props: Props
 
     def check(self, store, index):
-        t, pins, counts = self.target.find(store)
-        return t, pins, counts
+        t, counts, pins = self.target.find(store)
+        return t, counts, pins
 
     def apply(self, store, index, prepared_op):
-        t, pins, counts = prepared_op
+        t, counts, pins = prepared_op
         t.props = merge_props(t.props, self.props, counts, pins)
 
 
@@ -163,7 +211,7 @@ class UnpinProp(PropOperation):
     revote: bool = False
 
     def check(self, store, index):
-        t, pins, counts = self.target.find(store)
+        t, counts, pins = self.target.find(store)
         new_props, below = prepare_unpin(t.props, pins, counts, self.path, self.revote)
         return t, pins, new_props, below
 
@@ -180,7 +228,7 @@ class PinProp(PropOperation):
     path: PropPath
 
     def check(self, store, index):
-        holder, pins, _ = self.target.find(store)
+        holder, _, pins = self.target.find(store)
         already_pinned = prepare_pin(holder.props, pins, self.path)
         return pins, already_pinned
 

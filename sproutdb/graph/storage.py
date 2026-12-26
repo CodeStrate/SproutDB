@@ -9,7 +9,7 @@ from sproutdb.exceptions import (
     NodeNotFoundError,
     StorageNotEmptyError,
 )
-from sproutdb.utils import PropPath, VoteCounts, merge_props, normalize_name
+from sproutdb.utils import PropPath, VoteCounts, normalize_name
 
 from .schemas import Edge, EdgeKey, Node
 
@@ -31,22 +31,6 @@ class GraphStorage:
         self._edge_counts: dict[EdgeKey, VoteCounts] = {}
         self._edge_pins: dict[EdgeKey, set[PropPath]] = {}
 
-    def _add_node(self, node: Node) -> None:
-        """Insert a new node and seed its vote counts from its initial props.
-
-        Raises DuplicateNodeError if the id already exists.
-        """
-        if node.id in self._nodes:
-            raise DuplicateNodeError(node.id)
-
-        # seed node props
-        self._node_counts[node.id] = {}
-        self._node_pins[node.id] = set()
-        node.props = merge_props({}, node.props, self._node_counts[node.id], self._node_pins[node.id])
-
-        self._insert_node(node, self._node_counts[node.id], self._node_pins[node.id])
-
-
     def _insert_node(self, node: Node, counts: VoteCounts, pins: set[PropPath]) -> None:
         """Store a new node with already prepared counts and pins. Doesn't check for duplicates; the caller must."""
         # add to storage dicts; validation and prop merging is owned by mutations.
@@ -59,36 +43,6 @@ class GraphStorage:
         self._pred[node.id]
         # merely accessing node.id in _succ will fetch the record or create the record {} if not already there. its not dead code.
         self._succ[node.id]
-
-
-    def _add_edge(self, edge: Edge) -> Edge:
-        """Insert an edge into _succ and _pred (one shared object), or merge its props into the
-        existing (src, relation, dst) edge. Returns the stored edge.
-
-        Raises KeyError if either endpoint is missing.
-        """
-        if edge.src_id not in self._nodes or edge.dst_id not in self._nodes:
-            raise KeyError("Both edge endpoints must exist in the graph.")
-
-        key: EdgeKey = (edge.src_id, edge.relation_type, edge.dst_id)
-        edge_by_dst = self._succ[edge.src_id]
-        edge_by_relation = edge_by_dst[edge.dst_id]
-
-
-        # duplicate edge relation is prop update
-        if edge.relation_type in edge_by_relation:
-            existing_edge = edge_by_relation[edge.relation_type]
-            existing_edge.props = merge_props(
-                existing_edge.props, edge.props, self._edge_counts[key], self._edge_pins[key]
-            )
-            return existing_edge
-
-        self._edge_counts[key] = {}
-        self._edge_pins[key] = set()
-        edge.props = merge_props({}, edge.props, self._edge_counts[key], self._edge_pins[key])
-
-
-        return self._insert_edge(edge, self._edge_counts[key], self._edge_pins[key])
 
     def _insert_edge(self, edge: Edge, counts: VoteCounts, pins: set[PropPath]) -> Edge:
         """Insert an edge into storage and it doesn't check or validate, it's caller must."""
@@ -140,11 +94,6 @@ class GraphStorage:
         edge = self._succ.get(src_id, {}).get(dst_id, {}).get(relation_type)
         return edge
 
-    def _remove_edge(self, key: EdgeKey) -> None:
-        # find the edge
-        self._find_edge(key)
-        self._delete_edge(key)
-
     def _delete_edge(self, key: EdgeKey) -> None:
         """Delete an edge from both maps with its counts and pins, pruning emptied inner dicts."""
 
@@ -166,26 +115,6 @@ class GraphStorage:
         if not self._pred[dst_id][src_id]:
             del self._pred[dst_id][src_id]
 
-
-    def _remove_node(self, node_id: UUID) -> set[EdgeKey]:
-
-        self._find_node(node_id)
-        node_edge_keys = set()
-
-        for dst_id, by_rel in self._neighbors(node_id).items():
-            for rel in by_rel:
-                node_edge_keys.add((node_id, rel, dst_id))
-        for src_id, by_rel in self._predecessors(node_id).items():
-            for rel in by_rel:
-                node_edge_keys.add((src_id, rel, node_id))
-
-        for key in node_edge_keys:
-            self._remove_edge(key)
-
-        self._delete_node(node_id)
-
-        return node_edge_keys
-
     def _delete_node(self, node_id: UUID):
         """Delete a node (assuming its connected edges are removed too) its counts,
         pins and name entry.
@@ -201,7 +130,6 @@ class GraphStorage:
         node_ids.remove(node_id)
         if not node_ids:
             del self._name_idx[normalized_name]
-
 
     def _ids_for_name(self, name: str) -> list[UUID]:
         """Ids of nodes whose normalized name matches, as a copy that's safe to modify."""
