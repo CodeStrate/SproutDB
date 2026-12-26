@@ -6,7 +6,16 @@ from sproutdb import Edge, Node, SproutDB
 from sproutdb.exceptions import DuplicateEdgeError, DuplicateNodeError, NodeNotFoundError, StorageNotEmptyError
 from sproutdb.graph import GraphIndex, GraphStorage
 from sproutdb.persistence.snapshot import read_snapshot, write_snapshot
-from tests.helpers import assert_index_consistent, assert_storage_consistent
+from tests.helpers import (
+    add_edge,
+    add_node,
+    assert_index_consistent,
+    assert_storage_consistent,
+    remove_edge,
+    remove_node,
+    update_edge_props,
+    update_node_props,
+)
 from tests.test_snapshot import build_snapshot
 
 
@@ -26,7 +35,7 @@ def edge_tuples(store: GraphStorage):
 
 def restored_from(store: GraphStorage) -> GraphIndex:
     fresh = GraphIndex(GraphStorage())
-    fresh.store._restore(node_tuples(store), edge_tuples(store))
+    fresh._store._restore(node_tuples(store), edge_tuples(store))
     fresh.rebuild()
     return fresh
 
@@ -71,7 +80,7 @@ def populated():
 class TestRoundTrip:
     def test_storage_comes_back_identical(self, populated):
         db, *_ = populated
-        assert storage_state(restored_from(db._store).store) == storage_state(db._store)
+        assert storage_state(restored_from(db._store)._store) == storage_state(db._store)
 
     def test_indexes_come_back_identical(self, populated):
         db, *_ = populated
@@ -80,7 +89,7 @@ class TestRoundTrip:
     def test_restored_graph_passes_every_consistency_check(self, populated):
         db, *_ = populated
         restored = restored_from(db._store)
-        assert_storage_consistent(restored.store)
+        assert_storage_consistent(restored._store)
         assert_index_consistent(restored)
 
     def test_through_a_real_snapshot_file(self, populated, tmp_path):
@@ -89,18 +98,18 @@ class TestRoundTrip:
         snap = read_snapshot(str(tmp_path))
 
         index = GraphIndex(GraphStorage())
-        index.store._restore(
+        index._store._restore(
             ((r.node, r.counts, r.pins) for r in snap.nodes),
             ((r.edge, r.counts, r.pins) for r in snap.edges),
         )
         index.rebuild()
 
-        assert storage_state(index.store) == storage_state(db._store)
+        assert storage_state(index._store) == storage_state(db._store)
         assert index_state(index) == index_state(db._index)
 
     def test_empty_graph(self):
         restored = restored_from(GraphStorage())
-        assert restored.store._nodes == {}
+        assert restored._store._nodes == {}
         assert index_state(restored) == {"relations": {}, "label_to_nodes": {}, "node_to_label": {}}
 
 
@@ -109,40 +118,40 @@ class TestRestoredGraphKeepsWorking:
 
     def test_votes_continue_from_the_saved_counts(self, populated):
         db, _, sam = populated  # age: 38 vs 39 tied 1-1, current 38
-        store = restored_from(db._store).store
-        store._update_node_props(sam.id, {"age": 39})  # 2-1 only if the saved votes came back
+        store = restored_from(db._store)._store
+        update_node_props(store, sam.id, {"age": 39})  # 2-1 only if the saved votes came back
         assert store._nodes[sam.id].props["age"] == 39
 
     def test_pins_still_block_merges(self, populated):
         db, openai, _ = populated
-        store = restored_from(db._store).store
+        store = restored_from(db._store)._store
         for _ in range(3):
-            store._update_node_props(openai.id, {"address": {"city": "NYC"}})
+            update_node_props(store, openai.id, {"address": {"city": "NYC"}})
         assert store._nodes[openai.id].props["address"]["city"] == "San Francisco"
 
     def test_edge_pins_survive(self, populated):
         db, openai, sam = populated
-        store = restored_from(db._store).store
+        store = restored_from(db._store)._store
         key = (sam.id, "ceo_of", openai.id)
         for _ in range(3):
-            store._update_edge_props(key, {"since": 1999})
+            update_edge_props(store, key, {"since": 1999})
         assert store._find_edge(key).props["since"] == 2023
 
     def test_names_resolve_case_insensitively(self, populated):
         db, *_ = populated
-        store = restored_from(db._store).store
+        store = restored_from(db._store)._store
         assert len(store._ids_for_name("  OPENAI ")) == 2
 
     def test_removal_still_keeps_everything_consistent(self, populated):
         db, openai, _ = populated
         index = restored_from(db._store)
-        index.remove_node(openai.id)
+        remove_node(index, openai.id)
         assert_index_consistent(index)
 
     def test_new_edges_can_be_added(self, populated):
         db, openai, sam = populated
         index = restored_from(db._store)
-        index.add_edge(Edge(src_id=openai.id, dst_id=sam.id, relation_type="employs"))
+        add_edge(index, Edge(src_id=openai.id, dst_id=sam.id, relation_type="employs"))
         assert_index_consistent(index)
 
 
@@ -150,7 +159,7 @@ class TestRestoreRejectsBadInput:
     def test_refuses_to_restore_into_non_empty_storage(self, populated):
         db, *_ = populated
         target = GraphStorage()
-        target._add_node(Node(name="Existing", label="X"))
+        add_node(target, Node(name="Existing", label="X"))
         with pytest.raises(StorageNotEmptyError) as exc:
             target._restore(node_tuples(db._store), edge_tuples(db._store))
         assert exc.value.count == 1
@@ -181,13 +190,13 @@ class TestRebuild:
         index = GraphIndex(GraphStorage())
         nodes = [Node(name=f"N{i}", label="Even" if i % 2 == 0 else "Odd") for i in range(8)]
         for n in nodes:
-            index.add_node(n)
+            add_node(index, n)
         for i in range(8):
             for j in (i + 1, i + 3):
                 if j < 8:
-                    index.add_edge(Edge(src_id=nodes[i].id, dst_id=nodes[j].id, relation_type=f"r{(i + j) % 3}"))
-        index.remove_edge((nodes[0].id, "r1", nodes[1].id))
-        index.remove_node(nodes[4].id)
+                    add_edge(index, Edge(src_id=nodes[i].id, dst_id=nodes[j].id, relation_type=f"r{(i + j) % 3}"))
+        remove_edge(index, (nodes[0].id, "r1", nodes[1].id))
+        remove_node(index, nodes[4].id)
 
         incremental = index_state(index)
         index.rebuild()

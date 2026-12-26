@@ -4,12 +4,13 @@ from typing import Literal
 from uuid import UUID
 
 from sproutdb.exceptions import InvalidWeightError, NegativeWeightError, NodeNotFoundError
-from sproutdb.graph import Edge, GraphIndex, Node, SubGraph
+from sproutdb.graph import Edge, GraphIndex, GraphStorage, Node, SubGraph
 
 
 class GraphTraversal:
-    def __init__(self, index: GraphIndex):
-        self.index = index
+    def __init__(self, store: GraphStorage, index: GraphIndex):
+        self._store = store
+        self._index = index
 
     # helper for neighbors / predecessors
     def _next_nodes(self, node_id: UUID, relation_type: str | None, direction: str) -> list[UUID]:
@@ -19,15 +20,15 @@ class GraphTraversal:
         next_nodes = []
         if direction in ("out", "both"):
             if relation_type is None:
-                next_nodes.extend(self.index.get_neighbors(node_id))
+                next_nodes.extend(self._index.get_neighbors(node_id))
             else:
-                next_nodes.extend(self.index.get_neighbors_by_relation_type(node_id, relation_type))
+                next_nodes.extend(self._index.get_neighbors_by_relation_type(node_id, relation_type))
 
         if direction in ("in", "both"):
             if relation_type is None:
-                next_nodes.extend(self.index.get_predecessors(node_id))
+                next_nodes.extend(self._index.get_predecessors(node_id))
             else:
-                next_nodes.extend(self.index.get_predecessors_by_relation_type(node_id, relation_type))
+                next_nodes.extend(self._index.get_predecessors_by_relation_type(node_id, relation_type))
         return next_nodes
 
     # BFS walk helper for bfs and subgraph
@@ -78,7 +79,7 @@ class GraphTraversal:
 
         Raises NodeNotFoundError if start doesn't exist.
         """
-        if start not in self.index.store._nodes:
+        if start not in self._store._nodes:
             raise NodeNotFoundError(node_id=start)
 
         traversed_path: list[tuple[UUID, int]] = []
@@ -88,7 +89,7 @@ class GraphTraversal:
             # Move the label filter in the end. traversing by label will break under this case Person -> Person -> Book,
             # if Person gets dropped Book label isn't reached
             # Better move is filter nodes by label as we append.
-            if node_label is None or self.index.get_node_label(node_id) == node_label:
+            if node_label is None or self._index.get_node_label(node_id) == node_label:
                 traversed_path.append((node_id, depth))
 
         return traversed_path
@@ -105,7 +106,7 @@ class GraphTraversal:
         NegativeWeightError for a negative weight and InvalidWeightError for a weight that isn't
         a number (bools included). Weights are only checked on edges the search reaches.
         """
-        self.index.store._require_endpoints(src_id=start, dst_id=end)
+        self._store._require_endpoints(src_id=start, dst_id=end)
 
         if start == end:
             return [start]
@@ -124,9 +125,9 @@ class GraphTraversal:
             if current_node == end:
                 return self._reconstruct_path(parent, end)
             neighbors = (
-                self.index.get_neighbors(current_node)
+                self._index.get_neighbors(current_node)
                 if relation_type is None
-                else self.index.get_neighbors_by_relation_type(current_node, relation_type)
+                else self._index.get_neighbors_by_relation_type(current_node, relation_type)
             )
             for neighbor in neighbors:
                 if neighbor not in parent:
@@ -158,7 +159,7 @@ class GraphTraversal:
                 # to one edge per neighbor
 
                 # dict[UUID, dict[str, Edge]]
-                neighbor_edges = self.index.get_neighbors(current_node)
+                neighbor_edges = self._index.get_neighbors(current_node)
                 edge_candidates = (
                     (neighbor, edge)
                     for neighbor, edges_by_relation in neighbor_edges.items()
@@ -166,7 +167,7 @@ class GraphTraversal:
                 )
             else:
                 # dict[UUID, Edge]
-                neighbor_edges = self.index.get_neighbor_edges_by_relation_type(current_node, relation_type)
+                neighbor_edges = self._index.get_neighbor_edges_by_relation_type(current_node, relation_type)
                 edge_candidates = neighbor_edges.items()
 
             for neighbor, edge in edge_candidates:
@@ -212,16 +213,16 @@ class GraphTraversal:
             raise ValueError(f"Max nodes cannot be 0 and less than 1, passed ({max_nodes})")
 
         for seed in seeds:
-            if seed not in self.index.store._nodes:
+            if seed not in self._store._nodes:
                 raise NodeNotFoundError(node_id=seed)
 
         visited = self._walk_graph(
             starts=seeds, max_depth=depth, max_nodes=max_nodes, direction=direction, relation_type=relation_type
         )
-        nodes: dict[UUID, Node] = {node_id: self.index.store._nodes[node_id] for node_id in visited}
+        nodes: dict[UUID, Node] = {node_id: self._store._nodes[node_id] for node_id in visited}
         edges: list[Edge] = []
         for node_id in visited:
-            for dst_id, by_rel in self.index.get_neighbors(node_id).items():
+            for dst_id, by_rel in self._index.get_neighbors(node_id).items():
                 if dst_id in visited:
                     if relation_type is None:
                         edges.extend(by_rel.values())  # values() -> Edge object

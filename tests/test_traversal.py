@@ -5,6 +5,7 @@ import pytest
 from sproutdb import InvalidWeightError, NegativeWeightError, NodeNotFoundError, SproutDB
 from sproutdb.graph import Edge, GraphIndex, GraphStorage, Node
 from sproutdb.traversal import GraphTraversal
+from tests.helpers import add_edge, add_node, remove_edge, remove_node
 
 
 @pytest.fixture
@@ -282,27 +283,27 @@ class TestInvalidWeight:
 @pytest.fixture
 def diamond():
     """a -follows-> b -follows-> d (weights 1, 1) and a -follows-> c -follows-> d (weights 5, 5).
-    Driven through GraphIndex directly: removal is not exposed on SproutDB yet."""
+    Built through operations on a bare GraphIndex, below the SproutDB facade."""
     index = GraphIndex(GraphStorage())
     a, b, c, d = (Node(name=n, label="Person") for n in "abcd")
     for n in (a, b, c, d):
-        index.add_node(n)
+        add_node(index, n)
     for src, dst, w in [(a, b, 1), (b, d, 1), (a, c, 5), (c, d, 5)]:
-        index.add_edge(Edge(src_id=src.id, dst_id=dst.id, relation_type="follows", props={"weight": w}))
-    return index, GraphTraversal(index), a, b, c, d
+        add_edge(index, Edge(src_id=src.id, dst_id=dst.id, relation_type="follows", props={"weight": w}))
+    return index, GraphTraversal(index._store, index), a, b, c, d
 
 
 class TestTraversalAfterRemoval:
     def test_unfiltered_bfs_does_not_visit_removed_edge_target(self, diamond):
         index, trav, a, b, c, d = diamond
-        index.remove_edge((a.id, "follows", b.id))
-        index.remove_edge((b.id, "follows", d.id))
+        remove_edge(index, (a.id, "follows", b.id))
+        remove_edge(index, (b.id, "follows", d.id))
 
         assert b.id not in [n for n, _ in trav.bfs(a.id)]
 
     def test_relation_filtered_bfs_after_edge_removal(self, diamond):
         index, trav, a, b, c, d = diamond
-        index.remove_edge((a.id, "follows", b.id))
+        remove_edge(index, (a.id, "follows", b.id))
 
         reached = [n for n, _ in trav.bfs(a.id, relation_type="follows")]
         assert b.id not in reached and d.id in reached
@@ -313,14 +314,14 @@ class TestTraversalAfterRemoval:
         index, trav, a, b, c, d = diamond
         assert trav.shortest_path(a.id, d.id, weight_key="weight", relation_type="follows") == [a.id, b.id, d.id]
 
-        index.remove_node(b.id)
+        remove_node(index, b.id)
 
         assert trav.shortest_path(a.id, d.id, weight_key="weight", relation_type="follows") == [a.id, c.id, d.id]
         assert trav.shortest_path(a.id, d.id, weight_key="weight") == [a.id, c.id, d.id]
 
     def test_removed_node_is_not_a_valid_start(self, diamond):
         index, trav, a, b, c, d = diamond
-        index.remove_node(a.id)
+        remove_node(index, a.id)
         with pytest.raises(NodeNotFoundError):
             trav.bfs(a.id)
         with pytest.raises(NodeNotFoundError):

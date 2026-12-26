@@ -123,6 +123,37 @@ class TestSetNodeProp:
         with pytest.raises(NodeNotFoundError):
             db.set_node_prop(uuid4(), "x", 1)
 
+    def test_manual_set_does_not_vote(self, follows):
+        db, alice, _ = follows  # age 30 seeded with one vote
+        db.set_node_prop(alice.id, "age", 40)
+        assert db._store._node_counts[alice.id][("age",)] == {"30": 1}
+
+    def test_nested_path_creates_every_missing_level(self, follows):
+        db, alice, _ = follows
+        db.set_node_prop(alice.id, ("address", "geo", "lat"), 18.5)
+        assert db.get_node(alice.id).props["address"] == {"geo": {"lat": 18.5}}
+
+    def test_does_not_mutate_the_previous_props_objects(self, db):
+        node = db.add_node("A", "P", {"address": {"city": "Pune"}})
+        before_inner = db._store._nodes[node.id].props["address"]
+        db.set_node_prop(node.id, ("address", "zip"), "411001")
+        assert before_inner == {"city": "Pune"}  # copied along the path, not edited in place
+        assert db.get_node(node.id).props["address"] == {"city": "Pune", "zip": "411001"}
+
+    def test_path_through_a_non_dict_raises_and_changes_nothing(self, follows):
+        db, alice, _ = follows
+        with pytest.raises(TypeError):
+            db.set_node_prop(alice.id, ("age", "x"), 1)
+        assert db.get_node(alice.id).props == {"age": 30}
+        assert pins(db, alice.id) == set()
+
+    def test_invalid_value_raises_and_does_not_pin(self, follows):
+        db, alice, _ = follows
+        with pytest.raises(ValidationError):
+            db.set_node_prop(alice.id, "when", datetime(2026, 1, 1))
+        assert db.get_node(alice.id).props == {"age": 30}
+        assert pins(db, alice.id) == set()
+
 
 class TestEdgeProps:
     def test_update_merges_and_returns_current_edge(self, follows):

@@ -48,7 +48,7 @@ class SproutDB:
         self._store = GraphStorage()
         self._index = GraphIndex(self._store)
         self._queries = GraphQueries(self._index, self._store)
-        self._traversal = GraphTraversal(self._index)
+        self._traversal = GraphTraversal(self._store, self._index)
         if path is not None:
             snapshot = read_snapshot(self._path)
             if snapshot is not None:
@@ -118,10 +118,10 @@ class SproutDB:
 
         The WAL record will be written between the two, so a failed check is never logged.
         """
-        prepared_op = operation.check(self._index)
+        prepared_op = operation.check(self._store, self._index)
         # TODO: WAL append (seq, op) here.
         # No failed checks are logged; neither apply must raise once the WAL record is written
-        return operation.apply(self._index, prepared_op)
+        return operation.apply(self._store, self._index, prepared_op)
 
     # -- node operations --
     def add_node(self, name: str, label: str, props: dict | None = None) -> Node:

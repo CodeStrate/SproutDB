@@ -1,6 +1,17 @@
+import weakref
 from collections import Counter
 
+from sproutdb.engine.mutations import (
+    AddEdge,
+    AddNode,
+    EdgeReference,
+    NodeReference,
+    RemoveEdge,
+    RemoveNode,
+    UpdateProps,
+)
 from sproutdb.graph.index import GraphIndex
+from sproutdb.graph.schemas import Edge, EdgeKey, Node
 from sproutdb.graph.storage import GraphStorage
 
 
@@ -36,7 +47,7 @@ def assert_storage_consistent(store: GraphStorage) -> None:
 
 def assert_index_consistent(index: GraphIndex) -> None:
     """Label and relation indexes match exactly what storage holds."""
-    store = index.store
+    store = index._store
     assert_storage_consistent(store)
 
     assert index.node_to_label_index == {i: n.label for i, n in store._nodes.items()}
@@ -61,3 +72,54 @@ def assert_index_consistent(index: GraphIndex) -> None:
             actual_rel.extend((rel, src_id, d) for d in dsts)
     assert len(actual_rel) == len(set(actual_rel)), "duplicate dst in relation_index"
     assert set(actual_rel) == expected_rel, "relation_index out of sync with _succ"
+
+
+# -- building graphs through operations --
+# Storage and the index have no add/remove methods of their own; every write is an operation.
+# These helpers run one the way SproutDB._run does, so fixtures build graphs with the real rules.
+# A bare GraphStorage gets one GraphIndex, kept for its lifetime, so storage-only tests can
+# write through operations too.
+
+_indexes: "weakref.WeakKeyDictionary[GraphStorage, GraphIndex]" = weakref.WeakKeyDictionary()
+
+
+def _graph(target: GraphStorage | GraphIndex) -> tuple[GraphStorage, GraphIndex]:
+    if isinstance(target, GraphIndex):
+        return target._store, target
+    index = _indexes.get(target)
+    if index is None:
+        index = _indexes[target] = GraphIndex(target)
+    return target, index
+
+
+def run(target: GraphStorage | GraphIndex, op):
+    """check, then apply, like SproutDB._run (without a WAL)."""
+    store, index = _graph(target)
+    return op.apply(store, index, op.check(store, index))
+
+
+def add_node(target, node: Node) -> Node:
+    return run(target, AddNode(node=node))
+
+
+def add_edge(target, edge: Edge) -> Edge:
+    return run(target, AddEdge(edge=edge))
+
+
+def remove_node(target, node_id) -> None:
+    run(target, RemoveNode(target=NodeReference(node_id=node_id)))
+
+
+def remove_edge(target, key: EdgeKey) -> None:
+    src_id, relation_type, dst_id = key
+    run(target, RemoveEdge(target=EdgeReference(src_id=src_id, relation_type=relation_type, dst_id=dst_id)))
+
+
+def update_node_props(target, node_id, props: dict) -> None:
+    run(target, UpdateProps(target=NodeReference(node_id=node_id), props=props))
+
+
+def update_edge_props(target, key: EdgeKey, props: dict) -> None:
+    src_id, relation_type, dst_id = key
+    reference = EdgeReference(src_id=src_id, relation_type=relation_type, dst_id=dst_id)
+    run(target, UpdateProps(target=reference, props=props))
