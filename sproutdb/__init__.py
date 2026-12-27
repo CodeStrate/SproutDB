@@ -17,5 +17,6 @@ from .exceptions import (
     SproutDBError,
     SproutDBWarning,
     StorageNotEmptyError,
+    WALError,
 )
 from .graph import Edge, Node

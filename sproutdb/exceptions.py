@@ -119,10 +119,18 @@ class IndexOutOfSyncError(SproutDBError, RuntimeError):
 
 
 class SnapshotError(SproutDBError):
-    def __init__(self, path: str, reason: str | None = None):
+    def __init__(self, path: str, reason: str):
         self.path = path
         self.reason = reason
         super().__init__(f"There was an issue with the snapshot at {path}: {reason}")
+
+
+class WALError(SproutDBError):
+    def __init__(self, path: str, line: int, reason: str):
+        self.path = path
+        self.line = line
+        self.reason = reason
+        super().__init__(f"There was a problem with WAL at {path} on line {line}: {reason}.")
 
 
 class StorageNotEmptyError(SproutDBError, RuntimeError):
