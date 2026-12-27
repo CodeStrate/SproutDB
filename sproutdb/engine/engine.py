@@ -3,6 +3,8 @@ import warnings
 from typing import Literal
 from uuid import UUID, uuid4
 
+from pydantic import TypeAdapter
+
 from sproutdb.exceptions import (
     AlreadyPinnedWarning,
     AmbiguousNodeNameError,
@@ -11,15 +13,17 @@ from sproutdb.exceptions import (
     NodeNotFoundError,
     PinsRemainingWarning,
     SnapshotError,
+    WALError,
 )
 from sproutdb.graph import Edge, GraphIndex, GraphStorage, Node, StrictJson, SubGraph, edge_id
-from sproutdb.persistence import EdgeRecord, NodeRecord, Snapshot, read_snapshot, write_snapshot
+from sproutdb.persistence import WAL, EdgeRecord, NodeRecord, Snapshot, read_snapshot, read_wal, write_snapshot
 from sproutdb.traversal import GraphTraversal
 from sproutdb.utils import PropPath, as_prop_path, load_or_create_namespace
 
 from .mutations import (
     AddEdge,
     AddNode,
+    AnyOperation,
     EdgeReference,
     MergeNode,
     NodeReference,
@@ -33,9 +37,11 @@ from .mutations import (
 )
 from .queries import GraphQueries, copy_obj
 
+DECODER = TypeAdapter(AnyOperation).validate_python
+
 
 class SproutDB:
-    def __init__(self, path: str | os.PathLike | None = None):
+    def __init__(self, path: str | os.PathLike | None = None, durability: Literal["normal", "full"] = "normal"):
         """Open a database. With path=None everything stays in memory. With a path, that folder
         is created if needed and its snapshot loaded; ~ expands and the path is resolved once.
 
@@ -49,12 +55,24 @@ class SproutDB:
         self._index = GraphIndex(self._store)
         self._queries = GraphQueries(self._index, self._store)
         self._traversal = GraphTraversal(self._store, self._index)
+        self._wal = WAL(self._path, durability=durability) if path is not None else None  # None = In memory, no WAL
         if path is not None:
             snapshot = read_snapshot(self._path)
             if snapshot is not None:
                 self._load(snapshot)
 
     # Peristence operations
+    def _replay(self):
+        for seq, op in read_wal(self._path, DECODER):
+            if seq <= self._seq:
+                continue
+            try:
+                prepared = op.check(self._store, self._index)
+            except WALError:
+                raise
+            if seq == self._seq + 1:
+                op.apply(self._store, self._index, prepared)
+            self._seq = seq
 
     # Load from a snapshot
     def _load(self, snapshot: Snapshot) -> None:
@@ -96,12 +114,14 @@ class SproutDB:
             edges=[EdgeRecord(edge=e, counts=c, pins=p) for e, c, p in edges],
         )
         write_snapshot(self._path, snapshot)
+        self._wal.truncate()
 
     # close connection
     def close(self):
         """Checkpoint if the database has a path. Does nothing in memory."""
         if self._path is not None:
             self.checkpoint()
+            self._wal.close()
 
     def __enter__(self):
         """Use as `with SproutDB(path) as db:`; see __exit__ for when it saves."""
@@ -119,7 +139,10 @@ class SproutDB:
         The WAL record will be written between the two, so a failed check is never logged.
         """
         prepared_op = operation.check(self._store, self._index)
-        # TODO: WAL append (seq, op) here.
+        seq = self._seq + 1
+        if self._wal is not None:
+            self._wal.append(seq, operation)
+            self._seq = seq
         # No failed checks are logged; neither apply must raise once the WAL record is written
         return operation.apply(self._store, self._index, prepared_op)
 
