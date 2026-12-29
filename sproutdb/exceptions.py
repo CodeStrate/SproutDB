@@ -126,11 +126,20 @@ class SnapshotError(SproutDBError):
 
 
 class WALError(SproutDBError):
-    def __init__(self, path: str, line: int, reason: str):
+    def __init__(self, path: str, reason: str, line: int | None = None, seq: int | None = None):
         self.path = path
         self.line = line
         self.reason = reason
-        super().__init__(f"There was a problem with WAL at {path} on line {line}: {reason}.")
+        self.seq = seq
+        if self.seq is None and self.line is not None:
+            message = f"There was a problem with WAL at {path} on line {line}: {reason}."
+        elif self.seq is not None and self.line is None:
+            message = f"There was a problem with WAL at {path} at record {seq}: {reason}."
+        elif self.seq is None and self.line is None:
+            message = f"There was a problem with WAL at {path}: {reason}."
+        else:
+            message = f"There was a problem with WAL at {path} on line {line} at record {seq}: {reason}."
+        super().__init__(message)
 
 
 class StorageNotEmptyError(SproutDBError, RuntimeError):

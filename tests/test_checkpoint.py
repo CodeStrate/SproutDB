@@ -40,11 +40,12 @@ class TestOpen:
         SproutDB(path=db_path)
         assert not os.path.exists(snapshot_path(db_path))
 
-    def test_unsaved_changes_are_not_there_after_reopen(self, db_path):
-        """No WAL yet: only checkpointed state survives."""
+    def test_unsaved_changes_survive_through_the_log(self, db_path):
+        """Writes since the last checkpoint are replayed from wal.jsonl (see test_recovery.py)."""
         db = SproutDB(path=db_path)
-        db.add_node("A", "P")
-        assert SproutDB(path=db_path)._store._nodes == {}
+        node = db.add_node("A", "P")
+        db._wal.close()  # stop without a checkpoint
+        assert SproutDB(path=db_path).has_node(node.id)
 
 
 class TestCheckpointRoundTrip:

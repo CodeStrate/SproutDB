@@ -25,20 +25,27 @@ def read_wal(path: str, decode: Callable[[dict], T]) -> Iterator[tuple[int, T]]:
                 record = json.loads(line)
                 seq, op = record["seq"], record["op"]
             except (ValueError, TypeError) as e:
-                raise WALError(wal_path, index, f"not a WAL record: {e}") from e
+                raise WALError(path=wal_path, line=index, reason=f"not a WAL record: {e}") from e
             except KeyError as ke:
-                raise WALError(wal_path, index, f"not a WAL record; missing key: {ke}") from ke
+                raise WALError(path=wal_path, line=index, reason=f"not a WAL record; missing key: {ke}") from ke
             if not isinstance(seq, int) or isinstance(seq, bool):
-                raise WALError(wal_path, index, f"expected sequence as int; found {seq!r} ({type(seq).__name__})")
+                raise WALError(
+                    path=wal_path, line=index, reason=f"expected sequence as int; found {seq!r} ({type(seq).__name__})"
+                )
             if prev_seq is not None and seq != prev_seq + 1:
-                raise WALError(wal_path, index, f"expected sequence as {prev_seq + 1}; found sequence: {seq}")
+                raise WALError(
+                    path=wal_path,
+                    line=index,
+                    seq=seq,
+                    reason=f"expected sequence as {prev_seq + 1}; found sequence: {seq}",
+                )
 
             try:
                 op = decode(op)
             except ValidationError as ve:
                 first = ve.errors()[0]
                 where = "->".join(str(part) for part in first["loc"]) or "op"
-                raise WALError(wal_path, index, f"{where}: {first['msg']}") from ve
+                raise WALError(path=wal_path, line=index, seq=seq, reason=f"{where}: {first['msg']}") from ve
 
             prev_seq = seq
             yield seq, op
@@ -92,6 +99,10 @@ class WAL:
         self._wal_buffer.close()
         self._closed = True
 
+    def offset(self) -> int:
+        self._wal_buffer.flush()
+        return self._wal_buffer.tell()
+
     def _encode(self, seq: int, op: T):
         return b'{"seq":%d,"op":%s}\n' % (seq, op.model_dump_json().encode())
 
@@ -106,10 +117,10 @@ class WAL:
             self._count = 0
 
     # Empty WAL log post a checkpoint
-    def truncate(self):
+    def truncate(self, size: int = 0):
         if self._closed:
             raise ValueError("WAL is closed.")
         self._wal_buffer.flush()
-        self._wal_buffer.truncate(0)
+        self._wal_buffer.truncate(size)
         os.fsync(self._wal_buffer.fileno())
         self._count = 0
