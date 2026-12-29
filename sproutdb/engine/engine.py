@@ -3,6 +3,9 @@ import warnings
 from typing import Literal
 from uuid import UUID, uuid4
 
+# File Locking 
+from filelock import FileLock, Timeout
+
 from pydantic import TypeAdapter
 
 from sproutdb.exceptions import (
@@ -10,6 +13,7 @@ from sproutdb.exceptions import (
     AmbiguousNodeNameError,
     DuplicateEdgeError,
     DuplicateNodeError,
+    DatabaseLockedError,
     NodeNotFoundError,
     PinsRemainingWarning,
     SnapshotError,
@@ -59,14 +63,34 @@ class SproutDB:
         """
         # expands ~ to user dir (/User/username/path)
         self._path = None if path is None else os.path.abspath(os.path.expanduser(path))
-        self._namespace = uuid4() if path is None else load_or_create_namespace(self._path)
         self._closed = False
+        self._lock = None
         self._wal = None
         self._mark = None  # tells if SproutDB() is in a with block.
         self._reset_db_state()
-        if path is not None:
+
+        if path is None:
+            self._namespace = uuid4()
+            return
+        
+        self._db_lock()
+        try:
+            self._namespace = load_or_create_namespace(self._path)
             self._load_from_disk()
-            self._wal = WAL(self._path, durability=durability)  # avoid file leak if snapshot is bad.
+            self._wal = WAL(self._path, durability=durability)
+        except BaseException:
+            self._lock.release()
+            raise
+
+    def _db_lock(self):
+        path = os.path.join(self._path, "lockFile")
+        os.makedirs(self._path, exist_ok=True)
+        # take lock without waiting.
+        self._lock = FileLock(path, timeout=0)
+        try:
+            self._lock.acquire()
+        except Timeout:
+            raise DatabaseLockedError(self._path) from None
 
     def _reset_db_state(self):
         self._seq = 0  # last WAL record;
@@ -155,6 +179,7 @@ class SproutDB:
         if self._path is not None:
             self.checkpoint()
             self._wal.close()
+            self._lock.release()
         self._closed = True
 
     def __enter__(self):
@@ -176,6 +201,7 @@ class SproutDB:
             self._wal.truncate(offset)
             self._load_from_disk()
             self._wal.close()
+            self._lock.release()
             self._closed = True
             self._mark = None
             return

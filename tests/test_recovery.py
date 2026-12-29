@@ -15,7 +15,7 @@ from sproutdb import NodeNotFoundError, SproutDB, WALError
 from sproutdb.engine.engine import DECODER
 from sproutdb.engine.mutations import NodeReference, RemoveNode
 from sproutdb.persistence import LOG_FILE, WAL, read_wal
-from tests.helpers import assert_index_consistent
+from tests.helpers import assert_index_consistent, stop
 from tests.test_checkpoint import populate
 from tests.test_restore import index_state, storage_state
 
@@ -26,8 +26,9 @@ def db_path(tmp_path):
 
 
 def crash(db: SproutDB) -> None:
-    """Stop without a checkpoint, as if the process died after its last write."""
-    db._wal.close()
+    """Stop without a checkpoint, as if the process died after its last write: the log file is
+    closed and the OS has released the folder lock."""
+    stop(db)
 
 
 def state(db: SproutDB):

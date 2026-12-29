@@ -90,6 +90,11 @@ class DuplicateEdgeError(SproutDBError, ValueError):
         self.relation_type = relation_type
         super().__init__(f"Edge ({src_id} -> {relation_type} -> {dst_id}) already exists.")
 
+class DatabaseLockedError(SproutDBError):
+    def __init__(self, path):
+        self.path = path
+        super().__init__(f"SproutDB is locked: couldn't acquire the lock at: {path!r}.")
+
 
 class NegativeWeightError(SproutDBError, ValueError):
     def __init__(self, src_id: UUID, dst_id: UUID, weight: float):

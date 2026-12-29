@@ -4,6 +4,7 @@ from .exceptions import (
     AmbiguousNodeNameError,
     DuplicateEdgeError,
     DuplicateNodeError,
+    DatabaseLockedError,
     EdgeNotFoundError,
     InvalidWeightError,
     LabelMismatchError,
