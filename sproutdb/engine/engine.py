@@ -3,17 +3,16 @@ import warnings
 from typing import Literal
 from uuid import UUID, uuid4
 
-# File Locking 
 from filelock import FileLock, Timeout
-
 from pydantic import TypeAdapter
 
 from sproutdb.exceptions import (
     AlreadyPinnedWarning,
     AmbiguousNodeNameError,
+    CheckpointFailedWarning,
+    DatabaseLockedError,
     DuplicateEdgeError,
     DuplicateNodeError,
-    DatabaseLockedError,
     NodeNotFoundError,
     PinsRemainingWarning,
     SnapshotError,
@@ -55,12 +54,27 @@ DECODER = TypeAdapter(AnyOperation).validate_python
 
 
 class SproutDB:
-    def __init__(self, path: str | os.PathLike | None = None, durability: Literal["normal", "full"] = "normal"):
+    def __init__(
+        self,
+        path: str | os.PathLike | None = None,
+        durability: Literal["normal", "full"] = "normal",
+        checkpoint_every: int | None = None,
+    ):
         """Open a database. With path=None everything stays in memory. With a path, that folder
         is created if needed and its snapshot loaded; ~ expands and the path is resolved once.
 
         Raises SnapshotError if the folder's snapshot is damaged or belongs to another database.
         """
+
+        if checkpoint_every is not None:
+            if not isinstance(checkpoint_every, int) or isinstance(checkpoint_every, bool) or checkpoint_every < 0:
+                raise ValueError(
+                    f"Checkpoint every should be an int and >= 0; found {checkpoint_every} ({type(checkpoint_every).__name__})"
+                )
+            self._checkpoint_every = checkpoint_every
+        else:
+            self._checkpoint_every = 50_000
+
         # expands ~ to user dir (/User/username/path)
         self._path = None if path is None else os.path.abspath(os.path.expanduser(path))
         self._closed = False
@@ -72,7 +86,7 @@ class SproutDB:
         if path is None:
             self._namespace = uuid4()
             return
-        
+
         self._db_lock()
         try:
             self._namespace = load_or_create_namespace(self._path)
@@ -94,6 +108,8 @@ class SproutDB:
 
     def _reset_db_state(self):
         self._seq = 0  # last WAL record;
+        self._checkpoint_seq = 0  # last snapshot seq
+        self._next_checkpoint_at = self._checkpoint_seq + self._checkpoint_every
         self._store = GraphStorage()
         self._index = GraphIndex(self._store)
         self._queries = GraphQueries(self._index, self._store)
@@ -112,7 +128,7 @@ class SproutDB:
         wal_path = os.path.join(self._path, LOG_FILE)
         for seq, op in read_wal(self._path, DECODER):
             if seq <= self._seq:
-                continue
+                continue  # skip records already in snapshot.
             if seq != self._seq + 1:
                 raise WALError(
                     path=wal_path, seq=seq, reason=f"expected sequence as {self._seq + 1}; found sequence: {seq}"
@@ -145,6 +161,8 @@ class SproutDB:
             raise SnapshotError(file, str(e)) from e
         self._index.rebuild()
         self._seq = snapshot.seq
+        self._checkpoint_seq = snapshot.seq
+        self._next_checkpoint_at = self._checkpoint_seq + self._checkpoint_every
 
     # build a snapshot checkpoint
     def checkpoint(self) -> None:
@@ -170,17 +188,22 @@ class SproutDB:
         if self._mark is not None:
             # make checkpoint the new start point, mark isn't None means we're in a with block
             self._mark = (0, self._seq)
+        self._checkpoint_seq = self._seq
+        self._next_checkpoint_at = self._checkpoint_seq + self._checkpoint_every
 
     # close connection
     def close(self):
         """Checkpoint if the database has a path and close the log. Does nothing in memory."""
         if self._closed:
             return
-        if self._path is not None:
-            self.checkpoint()
-            self._wal.close()
-            self._lock.release()
-        self._closed = True
+        try:
+            if self._path is not None:
+                self.checkpoint()
+        finally:
+            if self._path is not None:
+                self._wal.close()
+                self._lock.release()
+            self._closed = True
 
     def __enter__(self):
         """Use as `with SproutDB(path) as db:`; see __exit__ for when it saves."""
@@ -220,7 +243,19 @@ class SproutDB:
             self._wal.append(seq, operation)
             self._seq = seq
         # No failed checks are logged; neither apply must raise once the WAL record is written
-        return operation.apply(self._store, self._index, prepared_op)
+        applied_op = operation.apply(self._store, self._index, prepared_op)
+        if (
+            self._wal is not None
+            and self._checkpoint_every > 0
+            and self._mark is None
+            and self._seq >= self._next_checkpoint_at
+        ):
+            try:
+                self.checkpoint()
+            except OSError as e:
+                self._next_checkpoint_at = self._seq + self._checkpoint_every
+                warnings.warn(CheckpointFailedWarning(e, checkpoint_n=self._checkpoint_every), stacklevel=3)
+        return applied_op
 
     # -- node operations --
     def add_node(self, name: str, label: str, props: dict | None = None) -> Node:

@@ -2,9 +2,10 @@ from .engine import SproutDB
 from .exceptions import (
     AlreadyPinnedWarning,
     AmbiguousNodeNameError,
+    CheckpointFailedWarning,
+    DatabaseLockedError,
     DuplicateEdgeError,
     DuplicateNodeError,
-    DatabaseLockedError,
     EdgeNotFoundError,
     InvalidWeightError,
     LabelMismatchError,

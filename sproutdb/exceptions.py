@@ -37,6 +37,15 @@ class AlreadyPinnedWarning(SproutDBWarning):
         super().__init__(f"Prop path {path!r} is already pinned; nothing changed.")
 
 
+class CheckpointFailedWarning(SproutDBWarning):
+    def __init__(self, error: OSError, checkpoint_n: int):
+        self.error = error
+        self.checkpoint_n = checkpoint_n
+        super().__init__(
+            f"Automatic checkpoint failed ({error}); your writes are safe in the WAL. Next checkpoint in {checkpoint_n} writes later."
+        )
+
+
 class SproutDBError(Exception):
     # KeyError.__str__ repr-quotes its message; keep plain text for every subclass.
     def __str__(self) -> str:
@@ -89,6 +98,7 @@ class DuplicateEdgeError(SproutDBError, ValueError):
         self.dst_id = dst_id
         self.relation_type = relation_type
         super().__init__(f"Edge ({src_id} -> {relation_type} -> {dst_id}) already exists.")
+
 
 class DatabaseLockedError(SproutDBError):
     def __init__(self, path):
