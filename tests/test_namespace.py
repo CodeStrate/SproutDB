@@ -27,7 +27,9 @@ class TestDirectoryBound:
 
     def test_reopening_the_same_path_keeps_the_namespace(self, tmp_path):
         path = str(tmp_path / "kg")
-        assert SproutDB(path=path)._namespace == SproutDB(path=path)._namespace
+        first = SproutDB(path=path)
+        first.close()
+        assert SproutDB(path=path)._namespace == first._namespace
 
     def test_different_paths_get_different_namespaces(self, tmp_path):
         assert SproutDB(path=str(tmp_path / "a"))._namespace != SproutDB(path=str(tmp_path / "b"))._namespace
@@ -58,7 +60,9 @@ class TestEdgeIds:
 
     def test_same_triple_gets_the_same_id_in_a_reopened_database(self, tmp_path):
         path = str(tmp_path / "kg")
-        first, second = SproutDB(path=path), SproutDB(path=path)
+        first = SproutDB(path=path)
+        first.close()
+        second = SproutDB(path=path)
         src, dst = uuid4(), uuid4()
         # same namespace + same triple must give the same id, which is what lets a
         # reopened database recognise an edge it already stored

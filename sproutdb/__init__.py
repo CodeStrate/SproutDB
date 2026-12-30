@@ -2,6 +2,8 @@ from .engine import SproutDB
 from .exceptions import (
     AlreadyPinnedWarning,
     AmbiguousNodeNameError,
+    CheckpointFailedWarning,
+    DatabaseLockedError,
     DuplicateEdgeError,
     DuplicateNodeError,
     EdgeNotFoundError,
@@ -17,5 +19,6 @@ from .exceptions import (
     SproutDBError,
     SproutDBWarning,
     StorageNotEmptyError,
+    WALError,
 )
 from .graph import Edge, Node

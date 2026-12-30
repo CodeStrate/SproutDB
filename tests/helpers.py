@@ -123,3 +123,10 @@ def update_edge_props(target, key: EdgeKey, props: dict) -> None:
     src_id, relation_type, dst_id = key
     reference = EdgeReference(src_id=src_id, relation_type=relation_type, dst_id=dst_id)
     run(target, UpdateProps(target=reference, props=props))
+
+
+def stop(db) -> None:
+    """Leave a database the way a dead process does: no checkpoint, log file closed, folder unlocked.
+    Lets a test reopen the folder while still reading the old object's in-memory state."""
+    db._wal.close()
+    db._lock.release()

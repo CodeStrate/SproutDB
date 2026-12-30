@@ -40,6 +40,6 @@ class Snapshot(BaseModel):
     format: Literal["sproutdb-snapshot"]
     version: Literal[1]
     namespace: UUID
-    seq: int = 0  # last WAL record included; 0 till WAL is added
+    seq: int = 0  # last WAL record included;
     nodes: List[NodeRecord]
     edges: List[EdgeRecord]

@@ -3,23 +3,40 @@ import warnings
 from typing import Literal
 from uuid import UUID, uuid4
 
+from filelock import FileLock, Timeout
+from pydantic import TypeAdapter
+
 from sproutdb.exceptions import (
     AlreadyPinnedWarning,
     AmbiguousNodeNameError,
+    CheckpointFailedWarning,
+    DatabaseLockedError,
     DuplicateEdgeError,
     DuplicateNodeError,
     NodeNotFoundError,
     PinsRemainingWarning,
     SnapshotError,
+    SproutDBError,
+    WALError,
 )
 from sproutdb.graph import Edge, GraphIndex, GraphStorage, Node, StrictJson, SubGraph, edge_id
-from sproutdb.persistence import EdgeRecord, NodeRecord, Snapshot, read_snapshot, write_snapshot
+from sproutdb.persistence import (
+    LOG_FILE,
+    WAL,
+    EdgeRecord,
+    NodeRecord,
+    Snapshot,
+    read_snapshot,
+    read_wal,
+    write_snapshot,
+)
 from sproutdb.traversal import GraphTraversal
 from sproutdb.utils import PropPath, as_prop_path, load_or_create_namespace
 
 from .mutations import (
     AddEdge,
     AddNode,
+    AnyOperation,
     EdgeReference,
     MergeNode,
     NodeReference,
@@ -33,28 +50,95 @@ from .mutations import (
 )
 from .queries import GraphQueries, copy_obj
 
+DECODER = TypeAdapter(AnyOperation).validate_python
+
 
 class SproutDB:
-    def __init__(self, path: str | os.PathLike | None = None):
+    def __init__(
+        self,
+        path: str | os.PathLike | None = None,
+        durability: Literal["normal", "full"] = "normal",
+        checkpoint_every: int | None = None,
+    ):
         """Open a database. With path=None everything stays in memory. With a path, that folder
         is created if needed and its snapshot loaded; ~ expands and the path is resolved once.
 
         Raises SnapshotError if the folder's snapshot is damaged or belongs to another database.
         """
+
+        if checkpoint_every is not None:
+            if not isinstance(checkpoint_every, int) or isinstance(checkpoint_every, bool) or checkpoint_every < 0:
+                raise ValueError(
+                    f"Checkpoint every should be an int and >= 0; found {checkpoint_every} ({type(checkpoint_every).__name__})"
+                )
+            self._checkpoint_every = checkpoint_every
+        else:
+            self._checkpoint_every = 50_000
+
         # expands ~ to user dir (/User/username/path)
         self._path = None if path is None else os.path.abspath(os.path.expanduser(path))
-        self._namespace = uuid4() if path is None else load_or_create_namespace(self._path)
-        self._seq = 0  # last WAL record; 0 until WAL is added
+        self._closed = False
+        self._lock = None
+        self._wal = None
+        self._mark = None  # tells if SproutDB() is in a with block.
+        self._reset_db_state()
+
+        if path is None:
+            self._namespace = uuid4()
+            return
+
+        self._db_lock()
+        try:
+            self._namespace = load_or_create_namespace(self._path)
+            self._load_from_disk()
+            self._wal = WAL(self._path, durability=durability)
+        except BaseException:
+            self._lock.release()
+            raise
+
+    def _db_lock(self):
+        path = os.path.join(self._path, "lockFile")
+        os.makedirs(self._path, exist_ok=True)
+        # take lock without waiting.
+        self._lock = FileLock(path, timeout=0)
+        try:
+            self._lock.acquire()
+        except Timeout:
+            raise DatabaseLockedError(self._path) from None
+
+    def _reset_db_state(self):
+        self._seq = 0  # last WAL record;
+        self._checkpoint_seq = 0  # last snapshot seq
+        self._next_checkpoint_at = self._checkpoint_seq + self._checkpoint_every
         self._store = GraphStorage()
         self._index = GraphIndex(self._store)
         self._queries = GraphQueries(self._index, self._store)
         self._traversal = GraphTraversal(self._store, self._index)
-        if path is not None:
-            snapshot = read_snapshot(self._path)
-            if snapshot is not None:
-                self._load(snapshot)
+
+    def _load_from_disk(self):
+        """Load the db  from disk and replay a snapshot if there's one."""
+        self._reset_db_state()
+        snapshot = read_snapshot(self._path)
+        if snapshot is not None:
+            self._load(snapshot)
+        self._replay()
 
     # Peristence operations
+    def _replay(self):
+        wal_path = os.path.join(self._path, LOG_FILE)
+        for seq, op in read_wal(self._path, DECODER):
+            if seq <= self._seq:
+                continue  # skip records already in snapshot.
+            if seq != self._seq + 1:
+                raise WALError(
+                    path=wal_path, seq=seq, reason=f"expected sequence as {self._seq + 1}; found sequence: {seq}"
+                )
+            try:
+                prepared = op.check(self._store, self._index)
+            except SproutDBError as e:
+                raise WALError(path=wal_path, seq=seq, reason=f"Not an expected operation: {e}") from e
+            op.apply(self._store, self._index, prepared)
+            self._seq = seq
 
     # Load from a snapshot
     def _load(self, snapshot: Snapshot) -> None:
@@ -77,6 +161,8 @@ class SproutDB:
             raise SnapshotError(file, str(e)) from e
         self._index.rebuild()
         self._seq = snapshot.seq
+        self._checkpoint_seq = snapshot.seq
+        self._next_checkpoint_at = self._checkpoint_seq + self._checkpoint_every
 
     # build a snapshot checkpoint
     def checkpoint(self) -> None:
@@ -84,6 +170,8 @@ class SproutDB:
 
         Raises ValueError for an in-memory database.
         """
+        if self._closed:
+            raise ValueError("DB Engine was closed.")
         if self._path is None:
             raise ValueError("this SproutDB instance is in-memory; open it with SproutDB(path=...) to persist.")
         nodes, edges = self._store._export()
@@ -96,21 +184,50 @@ class SproutDB:
             edges=[EdgeRecord(edge=e, counts=c, pins=p) for e, c, p in edges],
         )
         write_snapshot(self._path, snapshot)
+        self._wal.truncate()
+        if self._mark is not None:
+            # make checkpoint the new start point, mark isn't None means we're in a with block
+            self._mark = (0, self._seq)
+        self._checkpoint_seq = self._seq
+        self._next_checkpoint_at = self._checkpoint_seq + self._checkpoint_every
 
     # close connection
     def close(self):
-        """Checkpoint if the database has a path. Does nothing in memory."""
-        if self._path is not None:
-            self.checkpoint()
+        """Checkpoint if the database has a path and close the log. Does nothing in memory."""
+        if self._closed:
+            return
+        try:
+            if self._path is not None:
+                self.checkpoint()
+        finally:
+            if self._path is not None:
+                self._wal.close()
+                self._lock.release()
+            self._closed = True
 
     def __enter__(self):
         """Use as `with SproutDB(path) as db:`; see __exit__ for when it saves."""
+        if self._wal is not None:
+            self._mark = (self._wal.offset(), self._seq)
         return self
 
     def __exit__(self, exc_type, exc, tb):
-        """Save only on a clean exit, so a failed block leaves the last snapshot untouched."""
+        """
+        Save on a clean exit. On an exception, remove the block's writes from the log,
+        reload memory from disk and close without saving. In-memory databases keep their writes.
+        """
         if exc_type is None:
+            self._mark = None
             self.close()
+        if exc_type is not None and self._wal is not None:
+            offset, _ = self._mark
+            self._wal.truncate(offset)
+            self._load_from_disk()
+            self._wal.close()
+            self._lock.release()
+            self._closed = True
+            self._mark = None
+            return
 
     # run mutations helper
     def _run(self, operation: Operation):
@@ -118,10 +235,27 @@ class SproutDB:
 
         The WAL record will be written between the two, so a failed check is never logged.
         """
+        if self._closed:
+            raise ValueError("DB Engine was closed.")
         prepared_op = operation.check(self._store, self._index)
-        # TODO: WAL append (seq, op) here.
+        seq = self._seq + 1
+        if self._wal is not None:
+            self._wal.append(seq, operation)
+            self._seq = seq
         # No failed checks are logged; neither apply must raise once the WAL record is written
-        return operation.apply(self._store, self._index, prepared_op)
+        applied_op = operation.apply(self._store, self._index, prepared_op)
+        if (
+            self._wal is not None
+            and self._checkpoint_every > 0
+            and self._mark is None
+            and self._seq >= self._next_checkpoint_at
+        ):
+            try:
+                self.checkpoint()
+            except OSError as e:
+                self._next_checkpoint_at = self._seq + self._checkpoint_every
+                warnings.warn(CheckpointFailedWarning(e, checkpoint_n=self._checkpoint_every), stacklevel=3)
+        return applied_op
 
     # -- node operations --
     def add_node(self, name: str, label: str, props: dict | None = None) -> Node:

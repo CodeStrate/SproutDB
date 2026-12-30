@@ -37,6 +37,15 @@ class AlreadyPinnedWarning(SproutDBWarning):
         super().__init__(f"Prop path {path!r} is already pinned; nothing changed.")
 
 
+class CheckpointFailedWarning(SproutDBWarning):
+    def __init__(self, error: OSError, checkpoint_n: int):
+        self.error = error
+        self.checkpoint_n = checkpoint_n
+        super().__init__(
+            f"Automatic checkpoint failed ({error}); your writes are safe in the WAL. Next checkpoint in {checkpoint_n} writes later."
+        )
+
+
 class SproutDBError(Exception):
     # KeyError.__str__ repr-quotes its message; keep plain text for every subclass.
     def __str__(self) -> str:
@@ -91,6 +100,12 @@ class DuplicateEdgeError(SproutDBError, ValueError):
         super().__init__(f"Edge ({src_id} -> {relation_type} -> {dst_id}) already exists.")
 
 
+class DatabaseLockedError(SproutDBError):
+    def __init__(self, path):
+        self.path = path
+        super().__init__(f"SproutDB is locked: couldn't acquire the lock at: {path!r}.")
+
+
 class NegativeWeightError(SproutDBError, ValueError):
     def __init__(self, src_id: UUID, dst_id: UUID, weight: float):
         self.src_id = src_id
@@ -119,10 +134,27 @@ class IndexOutOfSyncError(SproutDBError, RuntimeError):
 
 
 class SnapshotError(SproutDBError):
-    def __init__(self, path: str, reason: str | None = None):
+    def __init__(self, path: str, reason: str):
         self.path = path
         self.reason = reason
         super().__init__(f"There was an issue with the snapshot at {path}: {reason}")
+
+
+class WALError(SproutDBError):
+    def __init__(self, path: str, reason: str, line: int | None = None, seq: int | None = None):
+        self.path = path
+        self.line = line
+        self.reason = reason
+        self.seq = seq
+        if self.seq is None and self.line is not None:
+            message = f"There was a problem with WAL at {path} on line {line}: {reason}."
+        elif self.seq is not None and self.line is None:
+            message = f"There was a problem with WAL at {path} at record {seq}: {reason}."
+        elif self.seq is None and self.line is None:
+            message = f"There was a problem with WAL at {path}: {reason}."
+        else:
+            message = f"There was a problem with WAL at {path} on line {line} at record {seq}: {reason}."
+        super().__init__(message)
 
 
 class StorageNotEmptyError(SproutDBError, RuntimeError):
