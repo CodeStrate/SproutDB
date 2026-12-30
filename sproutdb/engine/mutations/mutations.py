@@ -3,7 +3,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
-from sproutdb.exceptions import DuplicateNodeError, LabelMismatchError, PropPinnedError
+from sproutdb.exceptions import DuplicateNodeError, LabelMismatchError, NodeNotFoundError, PropPinnedError
 from sproutdb.graph import Edge, EdgeKey, GraphIndex, GraphStorage, Node, Props, StrictJson
 from sproutdb.utils import PropPath, VoteCounts, merge_props, pinned_below, prepare_pin, prepare_unpin, set_prop_at
 
@@ -13,6 +13,11 @@ def _seed(props: Props) -> tuple[Props, VoteCounts, set[PropPath]]:
     pins = set()
     seeded_props = merge_props({}, props, counts, pins)
     return seeded_props, counts, pins
+
+
+def _require_node(store: GraphStorage, created: dict, node_id: UUID):
+    if node_id not in store._nodes and node_id not in created:
+        raise NodeNotFoundError(node_id)
 
 
 class NodeReference(BaseModel):
@@ -238,7 +243,55 @@ class PinProp(PropOperation):
         return already_pinned
 
 
+class BatchIngestion(Operation):
+    op: Literal["batch_ingest"] = "batch_ingest"
+    ops: list[Annotated[MergeNode | AddEdge, Field(discriminator="op")]]
+
+    def check(self, store, index):
+        counts: dict[str, dict[str, int]] = {
+            "nodes": {"created": 0, "merged": 0},
+            "edges": {"created": 0, "merged": 0},
+        }
+
+        created: dict[UUID, str] = {}  # {node_id: label}
+        edges_seen = set()
+        for op in self.ops:
+            if isinstance(op, MergeNode):
+                if op.node.id in store._nodes:
+                    op.check(store, index)
+                    counts["nodes"]["merged"] += 1
+                elif op.node.id in created:
+                    if op.node.label != created[op.node.id]:
+                        raise LabelMismatchError(
+                            op.node.id, expected_label=op.node.label, found_label=created[op.node.id]
+                        )
+                    counts["nodes"]["merged"] += 1
+                else:
+                    created[op.node.id] = op.node.label
+                    counts["nodes"]["created"] += 1
+            else:
+                for endpoint in (op.edge.src_id, op.edge.dst_id):
+                    _require_node(store, created, endpoint)
+
+                key = (op.edge.src_id, op.edge.relation_type, op.edge.dst_id)
+                if store._get_edge(key) is not None or key in edges_seen:
+                    counts["edges"]["merged"] += 1
+                else:
+                    counts["edges"]["created"] += 1
+                edges_seen.add(key)
+
+        return counts
+
+    def apply(self, store, index, prepared_op):
+        counts = prepared_op
+        for op in self.ops:
+            op.apply(store, index, op.check(store, index))
+        return counts
+
+
 AnyOperation = Annotated[
-    Union[AddNode, AddEdge, MergeNode, RemoveNode, RemoveEdge, SetProp, UpdateProps, PinProp, UnpinProp],
+    Union[
+        AddNode, AddEdge, MergeNode, RemoveNode, RemoveEdge, SetProp, UpdateProps, PinProp, UnpinProp, BatchIngestion
+    ],
     Field(discriminator="op"),
 ]
