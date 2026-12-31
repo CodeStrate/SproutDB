@@ -12,4 +12,5 @@ from .mutations import (
     SetProp,
     UnpinProp,
     UpdateProps,
+    BatchIngestion,
 )

@@ -31,7 +31,7 @@ from sproutdb.persistence import (
     write_snapshot,
 )
 from sproutdb.traversal import GraphTraversal
-from sproutdb.utils import PropPath, as_prop_path, load_or_create_namespace
+from sproutdb.utils import PropPath, as_prop_path, load_or_create_namespace, normalize_name
 
 from .mutations import (
     AddEdge,
@@ -47,8 +47,10 @@ from .mutations import (
     SetProp,
     UnpinProp,
     UpdateProps,
+    BatchIngestion,
 )
 from .queries import GraphQueries, copy_obj
+from sproutdb.ingest import Entity, Relation, IngestResult
 
 DECODER = TypeAdapter(AnyOperation).validate_python
 
@@ -256,6 +258,62 @@ class SproutDB:
                 self._next_checkpoint_at = self._seq + self._checkpoint_every
                 warnings.warn(CheckpointFailedWarning(e, checkpoint_n=self._checkpoint_every), stacklevel=3)
         return applied_op
+
+    # --- Ingestion ---
+
+    def _ingest(self, entities: list[Entity], relations: list[Relation]) -> IngestResult:
+        ...
+
+        by_key: dict[tuple[str, str], UUID] = {}  # src, dst -> id
+        by_name: dict[tuple[str, str], UUID] = {}  # normalized name, label -> id
+
+        node_ops, edge_ops = [], []
+
+        # node ops
+        for ent in entities:
+            name_key = (normalize_name(ent.name), ent.label)
+            if ent.key in by_key:
+                node_id = by_key[ent.key]
+            elif name_key in by_name:
+                node_id = by_name[name_key]
+            else:
+                matches = [node for node in self._queries.find_nodes(ent.name) if node.label == ent.label]
+                if len(matches) > 1:
+                    raise AmbiguousNodeNameError(ent.name, [copy_obj(n) for n in matches])
+                node_id = matches[0].id if matches else uuid4()
+            by_key[ent.key] = node_id
+            by_name[name_key] = node_id
+
+            props = dict(ent.props)
+            if ent.chunk_ids:
+                props["chunk_ids"] = list(ent.chunk_ids)
+            node_ops.append(MergeNode(node=Node(id=node_id, name=ent.name, label=ent.label, props=props)))
+
+        for rel in relations:
+            try:
+                src = by_key[rel.src_key]
+                dst = by_key[rel.dst_key]
+            except KeyError as e:
+                raise ValueError(f"relation {rel.relation_type!r} points at unknown key {e.args[0]!r}") from None
+            props = dict(rel.props)
+            if rel.chunk_ids:
+                props["chunk_ids"] = list(rel.chunk_ids)
+            e_id = edge_id(self._namespace, src, rel.relation_type, dst)
+            edge_ops.append(
+                AddEdge(edge=Edge(id=e_id, src_id=src, dst_id=dst, relation_type=rel.relation_type, props=props))
+            )
+
+        # batch ingest
+        if not node_ops and not edge_ops:
+            return IngestResult(ids={})
+        counts = self._run(BatchIngestion(ops=node_ops + edge_ops))
+        return IngestResult(
+            nodes_created=counts["nodes"]["created"],
+            nodes_merged=counts["nodes"]["merged"],
+            edges_created=counts["edges"]["created"],
+            edges_merged=counts["edges"]["merged"],
+            ids=by_key
+        )
 
     # -- node operations --
     def add_node(self, name: str, label: str, props: dict | None = None) -> Node:
