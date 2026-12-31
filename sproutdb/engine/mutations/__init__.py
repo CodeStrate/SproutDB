@@ -2,6 +2,7 @@ from .mutations import (
     AddEdge,
     AddNode,
     AnyOperation,
+    BatchIngestion,
     EdgeReference,
     MergeNode,
     NodeReference,
@@ -12,5 +13,4 @@ from .mutations import (
     SetProp,
     UnpinProp,
     UpdateProps,
-    BatchIngestion,
 )

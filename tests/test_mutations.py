@@ -27,6 +27,7 @@ from sproutdb.engine.mutations import (
     AddEdge,
     AddNode,
     AnyOperation,
+    BatchIngestion,
     EdgeReference,
     MergeNode,
     NodeReference,
@@ -38,6 +39,7 @@ from sproutdb.engine.mutations import (
     UpdateProps,
 )
 from sproutdb.graph import Edge, Node, edge_id
+from sproutdb.ingest import Entity, Relation
 from tests.test_restore import index_state, storage_state
 
 adapter = TypeAdapter(AnyOperation)
@@ -59,6 +61,12 @@ EXAMPLES = [
     PinProp(target=EDGE, path=("since",)),
     UnpinProp(target=NODE, path=("address", "city"), revote=True),
     UnpinProp(target=EDGE, path=("since",)),
+    BatchIngestion(
+        ops=[
+            MergeNode(node=Node(name="Acme Corp", label="Org", props={"chunk_ids": [1]})),
+            AddEdge(edge=Edge(id=uuid4(), src_id=uuid4(), dst_id=uuid4(), relation_type="owns", props={"since": 2019})),
+        ]
+    ),
 ]
 
 
@@ -479,7 +487,41 @@ def graph():
     return db, a, b
 
 
+def ingest_batch(db, a, b):
+    """An ingest that merges a stored node, creates one and links them. Returns the result and the edge."""
+    acme, carol = ("Org", "acme"), ("Person", "carol")
+    result = db._ingest(
+        [
+            Entity(key=acme, name="ACME", label="Org", props={"founded": 2016}, chunk_ids=[8]),
+            Entity(key=carol, name="Carol", label="Person", props={"age": 30}),
+        ],
+        [Relation(src_key=carol, relation_type="works_at", dst_key=acme, props={"since": 2024}, chunk_ids=[8])],
+    )
+    return result, db.get_edge(result.ids[carol], "works_at", a.id)
+
+
+def ingest_batch_record(a, b, returned):
+    result, edge = returned
+    carol = result.ids[("Person", "carol")]
+    return BatchIngestion(
+        ops=[
+            MergeNode(node=Node(id=a.id, name="ACME", label="Org", props={"founded": 2016, "chunk_ids": [8]})),
+            MergeNode(node=Node(id=carol, name="Carol", label="Person", props={"age": 30})),
+            AddEdge(
+                edge=Edge(
+                    id=edge.id,
+                    src_id=carol,
+                    dst_id=a.id,
+                    relation_type="works_at",
+                    props={"since": 2024, "chunk_ids": [8]},
+                )
+            ),
+        ]
+    )
+
+
 REPLAY_CASES = {
+    "batch_ingest-merges-creates-and-links": (ingest_batch, ingest_batch_record),
     "merge_node-existing-votes-and-pins": (
         lambda db, a, b: db.merge_node(" ACME", "Org", {"founded": 2016, "chunk_ids": [9], "address": {"zip": "1"}}),
         lambda a, b, node: MergeNode(

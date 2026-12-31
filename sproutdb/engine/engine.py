@@ -10,16 +10,20 @@ from sproutdb.exceptions import (
     AlreadyPinnedWarning,
     AmbiguousNodeNameError,
     CheckpointFailedWarning,
+    ChunkIdsConflictError,
     DatabaseLockedError,
     DuplicateEdgeError,
     DuplicateNodeError,
+    KeyConflictError,
     NodeNotFoundError,
     PinsRemainingWarning,
     SnapshotError,
     SproutDBError,
+    UnknownKeyError,
     WALError,
 )
 from sproutdb.graph import Edge, GraphIndex, GraphStorage, Node, StrictJson, SubGraph, edge_id
+from sproutdb.ingest import Entity, IngestResult, Relation
 from sproutdb.persistence import (
     LOG_FILE,
     WAL,
@@ -31,12 +35,13 @@ from sproutdb.persistence import (
     write_snapshot,
 )
 from sproutdb.traversal import GraphTraversal
-from sproutdb.utils import PropPath, as_prop_path, load_or_create_namespace, normalize_name
+from sproutdb.utils import PropPath, as_prop_path, load_or_create_namespace, merge_props, normalize_name
 
 from .mutations import (
     AddEdge,
     AddNode,
     AnyOperation,
+    BatchIngestion,
     EdgeReference,
     MergeNode,
     NodeReference,
@@ -47,12 +52,20 @@ from .mutations import (
     SetProp,
     UnpinProp,
     UpdateProps,
-    BatchIngestion,
 )
 from .queries import GraphQueries, copy_obj
-from sproutdb.ingest import Entity, Relation, IngestResult
 
 DECODER = TypeAdapter(AnyOperation).validate_python
+
+
+def _with_chunk_ids(owner, props, chunk_ids):
+    if not chunk_ids:
+        return dict(props)
+    existing = props.get("chunk_ids", [])
+    if not isinstance(existing, list):
+        raise ChunkIdsConflictError(owner, existing)
+    new_props = merge_props(props, {"chunk_ids": chunk_ids}, {}, set())
+    return new_props
 
 
 class SproutDB:
@@ -262,10 +275,11 @@ class SproutDB:
     # --- Ingestion ---
 
     def _ingest(self, entities: list[Entity], relations: list[Relation]) -> IngestResult:
-        ...
-
-        by_key: dict[tuple[str, str], UUID] = {}  # src, dst -> id
+        by_key: dict[tuple[str, str], UUID] = {}  # entity key -> id
         by_name: dict[tuple[str, str], UUID] = {}  # normalized name, label -> id
+        key_names: dict[
+            tuple[str, str], tuple[str, str]
+        ] = {}  # ent key -> name, label. two diff names/labels can't claim the same key
 
         node_ops, edge_ops = [], []
 
@@ -273,6 +287,13 @@ class SproutDB:
         for ent in entities:
             name_key = (normalize_name(ent.name), ent.label)
             if ent.key in by_key:
+                first_name = key_names[ent.key][0]
+                first_label = key_names[ent.key][1]
+                if normalize_name(first_name) != normalize_name(ent.name):
+                    raise KeyConflictError(key=ent.key, field="name", first=first_name, second=ent.name)
+                if first_label != ent.label:
+                    raise KeyConflictError(key=ent.key, field="label", first=first_label, second=ent.label)
+
                 node_id = by_key[ent.key]
             elif name_key in by_name:
                 node_id = by_name[name_key]
@@ -282,22 +303,24 @@ class SproutDB:
                     raise AmbiguousNodeNameError(ent.name, [copy_obj(n) for n in matches])
                 node_id = matches[0].id if matches else uuid4()
             by_key[ent.key] = node_id
+            key_names.setdefault(ent.key, (ent.name, ent.label))  # keep first, ignore later ones.
             by_name[name_key] = node_id
 
             props = dict(ent.props)
             if ent.chunk_ids:
-                props["chunk_ids"] = list(ent.chunk_ids)
+                props = _with_chunk_ids(ent.key, props, ent.chunk_ids)
             node_ops.append(MergeNode(node=Node(id=node_id, name=ent.name, label=ent.label, props=props)))
 
         for rel in relations:
-            try:
-                src = by_key[rel.src_key]
-                dst = by_key[rel.dst_key]
-            except KeyError as e:
-                raise ValueError(f"relation {rel.relation_type!r} points at unknown key {e.args[0]!r}") from None
+            if rel.src_key not in by_key:
+                raise UnknownKeyError(key=rel.src_key, relation_type=rel.relation_type, end="src")
+            if rel.dst_key not in by_key:
+                raise UnknownKeyError(key=rel.dst_key, relation_type=rel.relation_type, end="dst")
+
+            src, dst = by_key[rel.src_key], by_key[rel.dst_key]
             props = dict(rel.props)
             if rel.chunk_ids:
-                props["chunk_ids"] = list(rel.chunk_ids)
+                props = _with_chunk_ids((rel.src_key, rel.relation_type, rel.dst_key), props, rel.chunk_ids)
             e_id = edge_id(self._namespace, src, rel.relation_type, dst)
             edge_ops.append(
                 AddEdge(edge=Edge(id=e_id, src_id=src, dst_id=dst, relation_type=rel.relation_type, props=props))
@@ -312,7 +335,7 @@ class SproutDB:
             nodes_merged=counts["nodes"]["merged"],
             edges_created=counts["edges"]["created"],
             edges_merged=counts["edges"]["merged"],
-            ids=by_key
+            ids=by_key,
         )
 
     # -- node operations --

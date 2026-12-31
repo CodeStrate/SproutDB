@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 from uuid import UUID
 
 # Type-hint-only import: graph imports this module, so a runtime import here would be circular.
@@ -50,6 +50,37 @@ class SproutDBError(Exception):
     # KeyError.__str__ repr-quotes its message; keep plain text for every subclass.
     def __str__(self) -> str:
         return str(self.args[0]) if self.args else ""
+
+
+class IngestError(SproutDBError):
+    """Base class for all Ingestion based Errors."""
+
+    ...
+
+
+class UnknownKeyError(IngestError, KeyError):
+    def __init__(self, key: tuple[str, str], relation_type: str, end: Literal["src", "dst"]):
+        self.key = key
+        self.relation_type = relation_type
+        self.end = end
+        end_name = "source" if end == "src" else "destination"
+        super().__init__(f"relation {relation_type!r} points at {end_name} key {key!r}; doesn't match any entity.")
+
+
+class KeyConflictError(IngestError, ValueError):
+    def __init__(self, key: tuple[str, str], field: Literal["name", "label"], first, second):
+        self.key = key
+        self.field = field
+        self.first = first
+        self.second = second
+        super().__init__(f"Key {key!r} is used for two different {field}s: {first!r} and {second!r}")
+
+
+class ChunkIdsConflictError(IngestError, ValueError):
+    def __init__(self, owner, value):
+        self.owner = owner
+        self.value = value
+        super().__init__(f"{owner} has field chunk_ids={value} in its props, which isn't a list; can't combine them")
 
 
 class NodeNotFoundError(SproutDBError, KeyError):

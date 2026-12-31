@@ -1,5 +1,7 @@
-from pydantic import BaseModel, Field, StrictInt, StrictStr, field_validator
 from uuid import UUID
+
+from pydantic import BaseModel, Field, StrictInt, StrictStr, field_validator
+
 from sproutdb.graph import Props
 from sproutdb.utils import normalize_name
 

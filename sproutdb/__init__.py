@@ -3,11 +3,14 @@ from .exceptions import (
     AlreadyPinnedWarning,
     AmbiguousNodeNameError,
     CheckpointFailedWarning,
+    ChunkIdsConflictError,
     DatabaseLockedError,
     DuplicateEdgeError,
     DuplicateNodeError,
     EdgeNotFoundError,
+    IngestError,
     InvalidWeightError,
+    KeyConflictError,
     LabelMismatchError,
     NegativeWeightError,
     NodeNotFoundError,
@@ -19,6 +22,7 @@ from .exceptions import (
     SproutDBError,
     SproutDBWarning,
     StorageNotEmptyError,
+    UnknownKeyError,
     WALError,
 )
 from .graph import Edge, Node

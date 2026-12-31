@@ -1,1 +1,1 @@
-from .schemas import Entity, Relation, IngestResult
+from .schemas import Entity, IngestResult, Relation
