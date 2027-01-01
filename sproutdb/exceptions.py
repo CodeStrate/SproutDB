@@ -57,12 +57,14 @@ class IngestError(SproutDBError):
 
     ...
 
+
 class IngestFileError(IngestError, ValueError):
     def __init__(self, path: str, line: int, reason: str):
         self.path = path
         self.line = line
         self.reason = reason
         super().__init__(f"There was a problem with ingesting on line {line} at {path!r}: {reason}")
+
 
 class UnknownKeyError(IngestError, KeyError):
     def __init__(self, key: tuple[str, str], relation_type: str, end: Literal["src", "dst"]):
