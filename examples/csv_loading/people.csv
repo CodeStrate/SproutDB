@@ -1,0 +1,4 @@
+personId:ID(Person),name,age:int,skills:string[],:LABEL
+1,Alice Chen,41,strategy;sales,Person
+2,Bob Diaz,,hardware,Person
+3,Carol Singh,35,,Person

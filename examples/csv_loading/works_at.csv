@@ -1,0 +1,4 @@
+:START_ID(Person),:END_ID(Org),:TYPE,since:int
+1,1,ceo_of,2015
+2,1,works_at,2016
+3,2,works_at,2020

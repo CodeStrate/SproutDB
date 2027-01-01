@@ -1,0 +1,6 @@
+:START_ID,:END_ID,:TYPE,chunk_ids:int[]
+Alice Chen,Acme Corp,ceo_of,1
+ACME CORP,Widget X,makes,2
+Bob Diaz,Acme Corp.,works_at,3
+Bob Diaz,widget-x,designed,4
+Globex,widget-x,resells,4

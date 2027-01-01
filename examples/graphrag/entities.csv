@@ -1,0 +1,10 @@
+:ID,name,founded:int,role,kind,chunk_ids:int[],:LABEL
+Acme Corp,Acme Corp,2015,,,1,Org
+Alice Chen,Alice Chen,,CEO,,1,Person
+ACME CORP,ACME CORP,2015,,,2,Org
+Widget X,Widget X,,,sensor,2,Product
+Acme Corp.,Acme Corp.,2016,,,3,Org
+Bob Diaz,Bob Diaz,,engineer,,3,Person
+Bob Diaz,Bob Diaz,,,,4,Person
+widget-x,widget-x,,,,4,Product
+Globex,Globex,,,,4,Org
