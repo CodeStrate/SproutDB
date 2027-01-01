@@ -9,6 +9,7 @@ from .exceptions import (
     DuplicateNodeError,
     EdgeNotFoundError,
     IngestError,
+    IngestFileError,
     InvalidWeightError,
     KeyConflictError,
     LabelMismatchError,
