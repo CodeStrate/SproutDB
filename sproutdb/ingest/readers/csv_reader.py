@@ -7,7 +7,7 @@ from pydantic import ValidationError
 
 from sproutdb.exceptions import IngestFileError
 from sproutdb.graph import StrictJson
-from sproutdb.ingest import Entity, Relation
+from sproutdb.ingest.schemas import Entity, Relation
 
 # Following the neo4j csv schema style.
 _HEADER_RE = compile(r"(?P<name>[^:]*)(?::(?P<type>[^:()]+)(?:\((?P<space>[^()]+)\))?)?")
@@ -196,6 +196,8 @@ def read_csv(path: str, name_column="name") -> tuple[list[Entity], list[Relation
                             props=props,
                         )
                     )
+        except UnicodeDecodeError as e:
+            raise IngestFileError(path, None, "the file isn't UTF-8; save it as 'CSV UTF-8' and try again") from e
         except (ValueError, Error) as e:
             reason = e.errors()[0]["msg"] if isinstance(e, ValidationError) else str(e)
             raise IngestFileError(path, max(rows.line_num, 1), reason) from e

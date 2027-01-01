@@ -16,6 +16,7 @@ from sproutdb.exceptions import (
     DuplicateNodeError,
     KeyConflictError,
     NodeNotFoundError,
+    NoCSVFileError,
     PinsRemainingWarning,
     SnapshotError,
     SproutDBError,
@@ -24,6 +25,7 @@ from sproutdb.exceptions import (
 )
 from sproutdb.graph import Edge, GraphIndex, GraphStorage, Node, StrictJson, SubGraph, edge_id
 from sproutdb.ingest import Entity, IngestResult, Relation
+from sproutdb.ingest.readers import read_csv
 from sproutdb.persistence import (
     LOG_FILE,
     WAL,
@@ -272,7 +274,7 @@ class SproutDB:
                 warnings.warn(CheckpointFailedWarning(e, checkpoint_n=self._checkpoint_every), stacklevel=3)
         return applied_op
 
-    # --- Ingestion ---
+    # --- Ingestion functions ---
 
     def _ingest(self, entities: list[Entity], relations: list[Relation]) -> IngestResult:
         by_key: dict[tuple[str, str], UUID] = {}  # entity key -> id
@@ -337,6 +339,36 @@ class SproutDB:
             edges_merged=counts["edges"]["merged"],
             ids=by_key,
         )
+
+    def ingest_csv(self, *paths: str | os.PathLike, name_column: str = "name") -> IngestResult:
+        """
+        Ingest csv file(s) into the database. Atomic in nature (all or no files load)
+        Args:
+            *paths: a list of (variable length) paths either strings or Path objects.
+            name_column: a name column for entities. (default: name)
+        Returns:
+            IngestResult: a Pydantic Model with all counts of nodes and edges created/merged in the database graph.
+        
+        Raises:
+            - NoCSVFileError: no paths were given
+            - IngestFileError: a file has a bad header or row (gives the path, and the line when known)
+            - UnknownKeyError: a relation uses an ID that none of the files define
+            - KeyConflictError: the same ID has two different names or labels
+            - AmbiguousNodeNameError: several stored nodes match a name and label
+            - FileNotFoundError: a path doesn't exist
+        """
+
+        
+        if not paths:
+            raise NoCSVFileError()
+        entities, relations = [], []
+        for path in paths:
+            path = os.fspath(path)
+            e, r = read_csv(path, name_column)
+            entities.extend(e)
+            relations.extend(r)
+
+        return self._ingest(entities, relations)
 
     # -- node operations --
     def add_node(self, name: str, label: str, props: dict | None = None) -> Node:

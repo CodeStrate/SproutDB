@@ -59,12 +59,16 @@ class IngestError(SproutDBError):
 
 
 class IngestFileError(IngestError, ValueError):
-    def __init__(self, path: str, line: int, reason: str):
+    def __init__(self, path: str, line: int | None, reason: str):
         self.path = path
         self.line = line
         self.reason = reason
-        super().__init__(f"There was a problem with ingesting on line {line} at {path!r}: {reason}")
+        where = f"on line {line} at {path!r}" if line is not None else f"at {path!r}"
+        super().__init__(f"There was a problem with ingesting {where}: {reason}")
 
+class NoCSVFileError(IngestError, ValueError):
+    def __init__(self):
+        super().__init__("CSV ingest needs at least one file, but no paths were given.")
 
 class UnknownKeyError(IngestError, KeyError):
     def __init__(self, key: tuple[str, str], relation_type: str, end: Literal["src", "dst"]):

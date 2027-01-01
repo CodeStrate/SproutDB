@@ -14,6 +14,7 @@ from .exceptions import (
     KeyConflictError,
     LabelMismatchError,
     NegativeWeightError,
+    NoCSVFileError,
     NodeNotFoundError,
     PinsRemainingWarning,
     PropNotFoundError,
